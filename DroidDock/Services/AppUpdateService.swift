@@ -96,6 +96,17 @@ struct ChangelogEntry: Identifiable, Sendable, Equatable {
 
     static let bundledHistory: [ChangelogEntry] = [
         ChangelogEntry(
+            version: "0.3.0",
+            title: "Android 无线伴生 App、三模式无线连接与 6 路并发相册",
+            releaseDate: "2026-11-30",
+            notes: [
+                "新增极简 Android 伴生 App（AndroidCompanion，零 GMS 依赖、适配 Android 10--15）及 Mac 侧 Companion 后端，支持局域网扫码安装 APK、一次扫码永久授权及控制中心快捷磁贴一键秒连。",
+                "升级无线连接面板为「伴生 App（推荐） / 扫码快传 / 无线调试」三模式，支持 Bonjour 自动发现、手动 IP:Port 兜底、可信设备管理与配对后自动选中无线设备。",
+                "为伴生设备开放 6 路 LIFO 并发缩略图拉取（USB MTP 与 ADB 保持严格单通道串行），同步提供 Expect: 100-continue 上传握手、取消下载精准状态映射与一次性配对口令轮换等稳定性加固。",
+            ],
+            releaseURL: URL(string: "https://github.com/HarmonyChang/droid-dock/releases/tag/v0.3.0")
+        ),
+        ChangelogEntry(
             version: "0.2.1",
             title: "界面细节修复、实时存储刷新与视频封面预览",
             releaseDate: "2026-11-27",
@@ -212,10 +223,10 @@ final class AppUpdateService {
     ) {
         self.currentVersionString = (currentVersionString?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
             $0.isEmpty ? nil : $0
-        } ?? "0.2.1"
+        } ?? "0.3.0"
         self.currentBuildString = (currentBuildString?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
             $0.isEmpty ? nil : $0
-        } ?? "3"
+        } ?? "4"
         self.userDefaults = userDefaults
         self.dataFetcher = dataFetcher ?? { request in
             try await URLSession.shared.data(for: request)

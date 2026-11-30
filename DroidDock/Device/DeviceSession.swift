@@ -1,12 +1,14 @@
 import Foundation
 
-/// 单台设备的文件操作串行会话 actor（MTP 不支持并发事务）。
+/// 设备的文件操作会话 actor（MTP 串行执行，支持并发缩略图的无线伴生设备可放行多路缩略图请求）。
 actor DeviceSession {
+    nonisolated let supportsConcurrentThumbnails: Bool
     private let provider: any FileProvider
     private var isDisconnected = false
 
     init(provider: any FileProvider) {
         self.provider = provider
+        self.supportsConcurrentThumbnails = provider.supportsConcurrentThumbnails
     }
 
     func storages() async throws -> [StorageInfo] {

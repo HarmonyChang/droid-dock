@@ -2,6 +2,16 @@
 
 本文件记录 DroidDock 的正式发布版本与主要功能变更，与应用内「版本记录与自动升级」页面保持同步。
 
+## [0.3.0] - 2026-11-30
+
+### 新增功能
+- **极简 Android 无线伴生 App（`AndroidCompanion`）**：采用纯原生 Kotlin + Jetpack Compose 构建（`~3.0 MB`，零 GMS 依赖，适配 Android `10`--`15` / API `29`--`35`），支持控制中心快捷磁贴一键开关、CameraX 零 GMS 扫码授权、`NsdManager`（`_droiddock._tcp.`）自动发现与全盘并发传输；APK 已随 Mac Release 包内嵌分发。
+- **三模式同网无线连接**：将 Mac 无线连接面板升级为「伴生 App（推荐） / 扫码网页快传 / 无线调试」三模式，支持同网二维码直装 APK、一次性配对码绑定、手动 IP:Port 兜底连接及已信任设备授权管理。
+- **6 路并发相册缩略图**：在 [ThumbnailPipeline](DroidDock/Services/ThumbnailPipeline.swift) 为支持并发的伴生设备放开 6 路 LIFO 并发出图，大幅提升相册滚动与视频封面加载速度（USB MTP 与 ADB 维持严格单通道串行）。
+
+### 稳定性与细节加固
+- 修复首次扫码配对的预落盘竞态与回滚恢复、扫码取景框 `Offscreen` 透明挖空及相机生命周期解绑、HTTP `Expect: 100-continue` 握手、下载取消精准返回 `CancellationError`、一次性口令轮换、Token 变更重挂载会话，以及 Android 10 写入存储权限与动态只读相册根目录聚合。
+
 ## [0.2.1] - 2026-11-27
 
 ### 新增与优化

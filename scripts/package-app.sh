@@ -32,6 +32,19 @@ rm -rf "$APP_OUT" "$DMG_STAGING" "$DMG_OUT" "${DMG_OUT}.sha256"
 mkdir -p "$DIST_DIR" "$DMG_STAGING"
 ditto "$BUILT_APP" "$APP_OUT"
 
+COMPANION_APK_CANDIDATES=(
+  "$DIST_DIR/DroidDock-Companion.apk"
+  "$ROOT_DIR/AndroidCompanion/app/build/outputs/apk/release/DroidDock-Companion.apk"
+)
+for apk in "${COMPANION_APK_CANDIDATES[@]}"; do
+  if [ -f "$apk" ]; then
+    echo "==> Embedding companion APK ($apk)..."
+    mkdir -p "$APP_OUT/Contents/Resources"
+    cp -f "$apk" "$APP_OUT/Contents/Resources/DroidDock-Companion.apk"
+    break
+  fi
+done
+
 echo "==> Signing DroidDock.app (identity: $SIGN_IDENTITY)..."
 if [ "$SIGN_IDENTITY" = "-" ]; then
   codesign --force --deep --sign - "$APP_OUT"

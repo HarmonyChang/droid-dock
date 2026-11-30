@@ -158,10 +158,10 @@ final class AppUpdateTests: XCTestCase {
             XCTFail("传输过程中升级应被阻止并返回错误")
         }
 
-        // 仓库尚无 Release（HTTP 404）时优雅回到最新状态
+        // 仓库尚无 Release（HTTP 404）时优雅回到最新状态，并保留内置 0.3.0 变更记录
         let notFoundService = AppUpdateService(
-            currentVersionString: "0.2.0",
-            currentBuildString: "2",
+            currentVersionString: "0.3.0",
+            currentBuildString: "4",
             userDefaults: testDefaults
         ) { request in
             let response = HTTPURLResponse(
@@ -173,8 +173,8 @@ final class AppUpdateTests: XCTestCase {
             return (Data(), response)
         }
         await notFoundService.checkForUpdates(userInitiated: true)
-        XCTAssertEqual(notFoundService.state, .upToDate(latestVersion: "0.2.0"))
-        XCTAssertFalse(notFoundService.mergedChangelog.isEmpty)
+        XCTAssertEqual(notFoundService.state, .upToDate(latestVersion: "0.3.0"))
+        XCTAssertTrue(notFoundService.mergedChangelog.contains { $0.version == "0.3.0" })
     }
 
     func testBuildInstallScriptContainsRollbackAndRelaunch() {

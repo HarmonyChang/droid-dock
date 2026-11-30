@@ -6,9 +6,10 @@
 
 DroidDock：macOS（仅 Apple Silicon，最低 macOS 14）原生应用，用于管理 Android 设备上的图片与文件，覆盖 S1 浏览设备图片与文件、S2 Mac 与 Android 双向传输。定位为已停更 HandShaker 的现代替代品。
 
-- v0.1 范围：仅 USB 有线，协议 MTP，手机端零安装。
-- v0.1 不做：Wi-Fi、Android 伴生 App、ADB 后端、App Store 上架、Intel Mac、字节级断点续传、应用私有目录、联系人/短信/备份、暗色模式专项。
-- 演进预留：ADB 有线后端、Wi-Fi。设备层必须按 `FileProvider` 协议抽象，上层不得依赖 MTP 细节。
+- 当前实装范围：
+  - USB MTP 有线连接（手机端零安装，默认零依赖接入）。
+  - M5 三模式同网无线连接：推荐可选的极简 Android 伴生 App（`AndroidCompanion/`，API 29--35，零 GMS / 免开开发者选项，支持 6 路并发缩略图）、网页扫码快传（`QuickDropWebServer`，免装手机 App），以及无线调试（ADB）。
+- v0.1 历史基线（仅作演进背景留档）：初版仅含 USB MTP，不做 Wi-Fi/伴生 App/ADB/App Store 上架/Intel Mac/字节级断点续传/应用私有目录/联系人短信备份/暗色模式专项；设备层仍坚持按 `FileProvider` 协议抽象隔离，不向上泄露后端协议细节。
 
 ## 1.1 硬性约束（用户指定，2026-11-16）
 
@@ -30,6 +31,7 @@ DroidDock：macOS（仅 Apple Silicon，最低 macOS 14）原生应用，用于�
 | `AGENTS.md` | 项目信息与规则（本文件） |
 | `READMAP.md` | 开发进度与阶段记录 |
 | `docs/架构演进与关键排障笔记.md` | 纯 Swift MTP 路线、ZLP/十万级队列修复及无线/更新机制专题总结 |
+| `AndroidCompanion/` | 极简 Android 伴生端独立子工程（Kotlin + Jetpack Compose，局域网 HTTP + NsdManager） |
 
 ## 3. 技术栈与架构
 
@@ -37,9 +39,9 @@ DroidDock：macOS（仅 Apple Silicon，最低 macOS 14）原生应用，用于�
 - 并发：`async/await` + `actor`；UI 状态 `@MainActor @Observable`。
 - 持久化：系统 SQLite3 自行封装（不引入 GRDB）+ `UserDefaults`。
 - USB/MTP：Apple IOUSBHost + 自研 `USBMTP` Package，依据 USB-IF 公开 MTP 规范实现；禁止复制 libmtp 等 GPL/LGPL 代码。已放弃 OpenMTP Kalam。
-- 分层（依赖只能向下）：UI → 应用状态（`AppState`/`DeviceListModel`/`BrowserModel`/`TransferModel`）→ 服务（`TransferQueue`/`MediaIndex`/`ThumbnailService`）→ 设备（`DeviceManager`/`DeviceSession`/`FileProvider`/`KalamBridge`）。
-- 只有设备层可以 import `USBMTP`；UI 层不得 import `USBMTP` 或 IOKit。
-- 目录结构：`DroidDock/{App,UI,Services,Device,Persistence,Support,Tests}`，独立 Package 位于仓库根 `Packages/USBMTP`。以规格第 3 节为准。
+- 分层（依赖只能向下）：UI → 应用状态（`AppState`/`DeviceListModel`/`BrowserModel`/`TransferModel`）→ 服务（`TransferQueue`/`MediaIndex`/`ThumbnailPipeline`）→ 设备（`DeviceManager`/`DeviceSession`/`FileProvider`/`MTPProvider`/`CompanionProvider`/`ADBProvider`）。
+- 只有设备层可以 import `USBMTP`（且严格限定在 `DroidDock/Device/MTP/MTPProvider.swift`）；UI 层不得 import `USBMTP` 或 IOKit。
+- 目录结构：`DroidDock/{App,UI,Services,Device/{MTP,Companion,ADB},Persistence,Support,Tests}`，独立 Package 位于仓库根 `Packages/USBMTP`，Android 伴生子工程位于仓库根 `AndroidCompanion/`（使用官方 AndroidX/CameraX/Material3 与 Apache 2.0 `com.google.zxing:core`，零 GPL/LGPL 与零 GMS 依赖）。以规格第 3、8 节为准。
 
 ## 4. 已核实事实与待验证事项（2026-11-16）
 
@@ -69,13 +71,20 @@ DroidDock：macOS（仅 Apple Silicon，最低 macOS 14）原生应用，用于�
 
 - 不得引入未在规格中列出的第三方依赖；必须引入时先更新规格并说明理由（理由格式：「加 X 是因为 Y，现有依赖都不行」）。
 - 非测试代码禁止强制解包；日志用 `os.Logger`，统一 subsystem。
-- 每台设备所有 `FileProvider` 调用经该设备的 `DeviceSession` actor 串行；任何调用遇断线抛 `.disconnected`。
+- 每台设备的 `FileProvider` 调用默认经 `DeviceSession` actor 串行执行（USB MTP 与 ADB 严格保持单通道串行）；支持并发缩略图的无线伴生设备（`supportsConcurrentThumbnails == true`）可在 `ThumbnailPipeline` 放行最多 6 路 LIFO 并发缩略图拉取；任何调用遇断线抛 `.disconnected`。
 - 下载先写 `<name>.droiddock-part`，校验大小后原子重命名；失败或取消必须清理 part 文件。
 - 上传前预检文件名，禁止静默失败。
 - 拖出到 Finder 用 `NSFilePromiseProvider`，下载不得阻塞主线程。
 - 锁屏或 USB 非「文件传输」模式必须映射为 `.locked`，不得表现为「空设备」。
 - 单元测试必须覆盖：`TransferQueue` 状态机、文件名预检与冲突重命名、相册分组、缩略图缓存键与淘汰；以 `FakeFileProvider` 隔离设备。
 - 设计数值（主色 `#2B5FE0` 等）以规格第 7 节为准，实现优先使用系统语义色与 AccentColor。
+
+### 验证入口
+
+- `cd Packages/USBMTP && swift test`：底层 `USBMTP` 协议与会话单元测试。
+- `xcodebuild -project DroidDock.xcodeproj -scheme DroidDock -destination 'platform=macOS,arch=arm64' build test`：Mac 主工程完整编译与单元测试。
+- `cd AndroidCompanion && ANDROID_HOME=$HOME/Library/Android/sdk ./gradlew testDebugUnitTest assembleRelease`：Android 伴生端单测与 R8 签名 Release APK 构建。
+- `bash scripts/package-app.sh`：构建 Release `DroidDock.app`、自动嵌入 `DroidDock-Companion.apk`、签名校验并生成 `.dmg` 与 `.sha256`。
 
 ## 7. 里程碑
 

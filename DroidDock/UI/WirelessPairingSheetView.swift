@@ -3,13 +3,14 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 无线连接弹窗：默认进入新手友好「扫码快传模式」（免设置、不断网），同时提供「无线调试模式」全盘相册管理及开启指引。
+/// 无线连接弹窗：提供「伴生 App（完整相册与全盘）」「浏览器快传（免装 App）」与「无线调试（开发者模式）」三种模式。
 struct WirelessPairingSheetView: View {
     let appState: AppState
 
     enum WirelessMode: String, CaseIterable, Identifiable {
-        case quickDrop = "扫码快传（推荐新手 · 免设置）"
-        case wirelessADB = "无线调试（全盘管理）"
+        case companion = "伴生 App（推荐 · 全盘与相册）"
+        case quickDrop = "浏览器快传（免装 App）"
+        case wirelessADB = "无线调试（开发者模式）"
 
         var id: String { rawValue }
     }
@@ -21,8 +22,16 @@ struct WirelessPairingSheetView: View {
         var id: String { rawValue }
     }
 
-    @State private var wirelessMode: WirelessMode = .quickDrop
+    @State private var wirelessMode: WirelessMode = .companion
     @State private var adbSubMode: ADBSubMode = .qrScan
+    @State private var showAPKInstallCard = false
+    @State private var showCompanionManualConnect = false
+    @State private var companionHostInput = ""
+    @State private var companionPortInput = "18492"
+    @State private var companionMessage: String?
+    @State private var companionIsError = false
+    @State private var companionConnecting = false
+
     @State private var showHowToEnableGuide = true
     @State private var isDropTargeted = false
 
@@ -39,6 +48,7 @@ struct WirelessPairingSheetView: View {
     private var palette: ElegantPalette { appState.palette }
     private var discovery: ADBDiscoveryService { appState.adbDiscovery }
     private var quickDrop: QuickDropWebServer { appState.quickDropServer }
+    private var companionPairing: CompanionPairingService { appState.companionPairingService }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -54,6 +64,8 @@ struct WirelessPairingSheetView: View {
 
             Group {
                 switch wirelessMode {
+                case .companion:
+                    companionView
                 case .quickDrop:
                     quickDropView
                 case .wirelessADB:
@@ -62,19 +74,45 @@ struct WirelessPairingSheetView: View {
             }
         }
         .padding(20)
-        .frame(width: 680)
+        .frame(width: 720)
         .background(palette.contentBackground)
         .task {
-            quickDrop.start()
+            appState.refreshTrustedCompanionDevices()
+            showAPKInstallCard = appState.trustedCompanionDevices.isEmpty
+            companionPairing.startListening()
             adbAvailable = await appState.adbClient.isAvailable()
         }
         .onChange(of: wirelessMode) { _, newMode in
-            if newMode == .wirelessADB {
+            switch newMode {
+            case .companion:
+                discovery.stopQRPairingSession()
+                companionPairing.startListening()
+            case .quickDrop:
+                discovery.stopQRPairingSession()
+                companionPairing.stopListening()
+                quickDrop.start()
+            case .wirelessADB:
+                companionPairing.stopListening()
                 discovery.startDiscovery()
                 discovery.startQRPairingSession()
-            } else {
-                discovery.stopQRPairingSession()
-                quickDrop.start()
+            }
+        }
+        .onChange(of: companionPairing.pairingStatus) { _, status in
+            switch status {
+            case .paired(let deviceName, let endpoint):
+                companionIsError = false
+                companionMessage = "已配对「\(deviceName)」（\(endpoint)），正在同步设备…"
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    if appState.deviceManager.currentDevice?.transport == .wifi {
+                        appState.showWirelessPairingSheet = false
+                    }
+                }
+            case .failed(let reason):
+                companionIsError = true
+                companionMessage = reason
+            default:
+                break
             }
         }
         .onChange(of: discovery.qrPairingStatus) { _, status in
@@ -89,6 +127,7 @@ struct WirelessPairingSheetView: View {
             }
         }
         .onDisappear {
+            companionPairing.stopListening()
             discovery.stopQRPairingSession()
         }
     }
@@ -101,13 +140,13 @@ struct WirelessPairingSheetView: View {
                 .fill(palette.accentSoft)
                 .frame(width: 36, height: 36)
                 .overlay {
-                    Image(systemName: wirelessMode == .quickDrop ? "qrcode" : "wifi")
+                    Image(systemName: headerIconName)
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(palette.accent)
                 }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(wirelessMode == .quickDrop ? "扫码快传（免开设置 · 同一 Wi-Fi 互传）" : "无线调试连接（全盘相册与文件管理）")
+                Text(headerTitle)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(palette.primaryText)
                 Text("基于同一路由器 Wi-Fi 局域网传输；手机保持正常上网，无需拔掉外网")
@@ -129,7 +168,369 @@ struct WirelessPairingSheetView: View {
         }
     }
 
-    // MARK: - 模式 1：新手扫码快传（默认）
+    private var headerIconName: String {
+        switch wirelessMode {
+        case .companion: return "iphone.radiowaves.left.and.right"
+        case .quickDrop: return "qrcode"
+        case .wirelessADB: return "terminal"
+        }
+    }
+
+    private var headerTitle: String {
+        switch wirelessMode {
+        case .companion: return "无线伴侣连接（极速并发缩略图 · 完整相册与全盘管理）"
+        case .quickDrop: return "扫码快传（免装 App · 同一 Wi-Fi 临时互传）"
+        case .wirelessADB: return "无线调试连接（开发者模式 · 全盘相册与文件管理）"
+        }
+    }
+
+    // MARK: - 模式 1：Android 伴生 App（默认推荐）
+
+    private var companionView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // 首次安装手机端 APK 卡片（可折叠）
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        showAPKInstallCard.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.down.app.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(palette.accent)
+                        Text("还没有安装手机端？扫码安装极简 Android 伴生 App（DroidDock Companion）")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(palette.primaryText)
+                        Spacer()
+                        if let sizeBytes = companionPairing.bundledAPKSizeBytes {
+                            Text(PathUtils.formatCompactStorage(sizeBytes))
+                                .font(.system(size: 11))
+                                .foregroundStyle(palette.secondaryText)
+                                .monospacedDigit()
+                        }
+                        Image(systemName: showAPKInstallCard ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(palette.secondaryText)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                if showAPKInstallCard {
+                    HStack(spacing: 14) {
+                        if let apkQR = companionPairing.apkDownloadQRImage {
+                            Image(nsImage: apkQR)
+                                .interpolation(.none)
+                                .resizable()
+                                .frame(width: 92, height: 92)
+                                .padding(6)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(palette.dividerColor, lineWidth: 1)
+                                )
+                        } else {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(palette.surfaceSoft)
+                                .frame(width: 104, height: 104)
+                                .overlay {
+                                    if companionPairing.isListening && companionPairing.lanIPAddress == nil {
+                                        VStack(spacing: 4) {
+                                            Image(systemName: "wifi.slash")
+                                                .font(.system(size: 18))
+                                                .foregroundStyle(palette.warningColor)
+                                            Text("未连 Wi-Fi")
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(palette.secondaryText)
+                                        }
+                                    } else {
+                                        ProgressView().controlSize(.small)
+                                    }
+                                }
+                        }
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("手机相机或浏览器扫左侧二维码即可局域网高速下载安装（无需开开发者选项，同 Wi-Fi 下直连）。")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(palette.primaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("如使用微信扫一扫提示拦截下载，请点右上角「···」选择「在浏览器中打开」。")
+                                .font(.system(size: 11))
+                                .foregroundStyle(palette.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 8) {
+                                if let apkURL = companionPairing.apkDownloadURLString {
+                                    Button("复制下载链接") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(apkURL, forType: .string)
+                                        companionIsError = false
+                                        companionMessage = "已复制手机端下载地址：\(apkURL)"
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                                Text(companionPairing.hasBundledAPK ? "已就绪 · Mac 本地局域网分发" : "将引导跳转 GitHub Release 下载")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(companionPairing.hasBundledAPK ? palette.successColor : palette.secondaryText)
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            .padding(11)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.surfaceSoft.opacity(0.65)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(palette.dividerColor, lineWidth: 1))
+
+            HStack(alignment: .top, spacing: 18) {
+                // 左侧：配对二维码 + 引导
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(spacing: 8) {
+                        if let qrImage = companionPairing.pairingQRImage {
+                            Image(nsImage: qrImage)
+                                .interpolation(.none)
+                                .resizable()
+                                .frame(width: 168, height: 168)
+                                .padding(10)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(palette.dividerColor, lineWidth: 1)
+                                )
+                        } else {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(palette.surfaceSoft)
+                                .frame(width: 188, height: 188)
+                                .overlay {
+                                    if companionPairing.isListening && companionPairing.lanIPAddress == nil {
+                                        VStack(spacing: 8) {
+                                            Image(systemName: "wifi.slash")
+                                                .font(.system(size: 24))
+                                                .foregroundStyle(palette.warningColor)
+                                            Text("未检测到局域网 Wi-Fi\n请先连接 Wi-Fi 后点刷新")
+                                                .font(.system(size: 11.5))
+                                                .multilineTextAlignment(.center)
+                                                .foregroundStyle(palette.secondaryText)
+                                        }
+                                        .padding(12)
+                                    } else {
+                                        ProgressView().controlSize(.small)
+                                    }
+                                }
+                        }
+
+                        HStack(spacing: 8) {
+                            Text("口令：\(companionPairing.currentSession.code)")
+                                .font(.system(size: 11, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.accent)
+                            Button {
+                                companionPairing.refreshPairingQR()
+                            } label: {
+                                Label("刷新配对码", systemImage: "arrow.clockwise")
+                                    .font(.system(size: 11))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("一次扫码 · 以后免扫码秒连")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(palette.primaryText)
+                        guideRow(step: "1", text: "手机打开「DroidDock 无线伴侣」并授予文件访问权限。")
+                        guideRow(step: "2", text: "点击「扫码连接 Mac」扫描上方二维码即可上线。")
+                        guideRow(step: "3", text: "后续只需在手机下拉控制中心点亮「DroidDock」磁贴即自动连接。")
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.surfaceSoft.opacity(0.6)))
+                }
+                .frame(width: 245)
+
+                // 右侧：同网发现的伴生设备 + 已信任设备管理 + 手动连接兜底
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack {
+                            Label("同一 Wi-Fi 发现的手机", systemImage: "antenna.radiowaves.left.and.right")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(palette.primaryText)
+                            Spacer()
+                            Button("刷新") {
+                                if companionPairing.lanIPAddress == nil {
+                                    companionPairing.refreshPairingQR()
+                                }
+                                Task { await appState.refreshDevices() }
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(palette.accent)
+                        }
+
+                        if appState.discoveredCompanionEndpoints.isEmpty {
+                            Text("暂未发现正在广播的伴生手机。首次连接请用手机 App 扫左侧二维码；已配对手机在开启服务开关后 1 秒内会自动连入。")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(palette.secondaryText)
+                                .padding(9)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.surfaceSoft.opacity(0.6)))
+                        } else {
+                            ScrollView {
+                                VStack(spacing: 6) {
+                                    ForEach(appState.discoveredCompanionEndpoints) { ep in
+                                        HStack(spacing: 8) {
+                                            Image(systemName: "iphone")
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(palette.accent)
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(ep.name)
+                                                    .font(.system(size: 12, weight: .medium))
+                                                    .foregroundStyle(palette.primaryText)
+                                                    .lineLimit(1)
+                                                Text("\(ep.host):\(ep.port)")
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(palette.secondaryText)
+                                                    .monospacedDigit()
+                                            }
+                                            Spacer()
+                                            if ep.isTrusted {
+                                                Button("立即连接") {
+                                                    connectCompanionManual(host: ep.host, port: "\(ep.port)")
+                                                }
+                                                .buttonStyle(.bordered)
+                                                .controlSize(.small)
+                                            } else {
+                                                Text("未配对 · 请扫码")
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(palette.secondaryText)
+                                            }
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 6)
+                                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.surfaceSoft.opacity(0.5)))
+                                    }
+                                }
+                            }
+                            .frame(maxHeight: 84)
+                        }
+                    }
+                    .padding(11)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.cardBackground))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(palette.dividerColor, lineWidth: 1))
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        Label("已配对的信任手机（\(appState.trustedCompanionDevices.count)）", systemImage: "checkmark.shield.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(palette.primaryText)
+
+                        if appState.trustedCompanionDevices.isEmpty {
+                            Text("尚无已配对设备。")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(palette.secondaryText)
+                        } else {
+                            ScrollView {
+                                VStack(spacing: 6) {
+                                    ForEach(appState.trustedCompanionDevices) { device in
+                                        HStack(spacing: 8) {
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(device.name)
+                                                    .font(.system(size: 12, weight: .medium))
+                                                    .foregroundStyle(palette.primaryText)
+                                                    .lineLimit(1)
+                                                Text("\(device.lastHost):\(device.lastPort)")
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(palette.secondaryText)
+                                                    .monospacedDigit()
+                                            }
+                                            Spacer()
+                                            Button("重连") {
+                                                reconnectTrustedDevice(device)
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+                                            .disabled(companionConnecting)
+
+                                            Button {
+                                                appState.removeTrustedCompanionDevice(deviceID: device.deviceID)
+                                                companionIsError = false
+                                                companionMessage = "已移除「\(device.name)」的连接信任"
+                                            } label: {
+                                                Image(systemName: "trash")
+                                                    .font(.system(size: 11.5))
+                                                    .foregroundStyle(Color(red: 0.75, green: 0.25, blue: 0.25))
+                                            }
+                                            .buttonStyle(.plain)
+                                            .help("移除信任")
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 6)
+                                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.surfaceSoft.opacity(0.5)))
+                                    }
+                                }
+                            }
+                            .frame(maxHeight: 92)
+                        }
+                    }
+                    .padding(11)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.cardBackground))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(palette.dividerColor, lineWidth: 1))
+
+                    // 手动输入 IP:端口（针对隔离 AP / 禁 mDNS 的公司网）
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                showCompanionManualConnect.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text("网络屏蔽自动发现？手动输入手机 App 上显示的 IP 与端口")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(palette.accent)
+                                Spacer()
+                                Image(systemName: showCompanionManualConnect ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(palette.secondaryText)
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        if showCompanionManualConnect {
+                            HStack(spacing: 8) {
+                                TextField("手机 IP，如 192.168.1.28", text: $companionHostInput)
+                                    .textFieldStyle(.roundedBorder)
+                                TextField("端口", text: $companionPortInput)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 72)
+                                Button(companionConnecting ? "连接中…" : "连接") {
+                                    connectCompanionManual(host: companionHostInput, port: companionPortInput)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(palette.accent)
+                                .controlSize(.small)
+                                .disabled(companionConnecting || companionHostInput.isEmpty || companionPortInput.isEmpty)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.surfaceSoft.opacity(0.45)))
+                }
+            }
+
+            if let companionMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: companionIsError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: 12))
+                    Text(companionMessage)
+                        .font(.system(size: 12))
+                        .textSelection(.enabled)
+                }
+                .foregroundStyle(companionIsError ? Color(red: 0.78, green: 0.24, blue: 0.24) : palette.successColor)
+            }
+        }
+    }
+
+    // MARK: - 模式 2：新手扫码快传（浏览器免装 App）
 
     private var quickDropView: some View {
         HStack(alignment: .top, spacing: 18) {
@@ -202,7 +603,6 @@ struct WirelessPairingSheetView: View {
 
             // 右侧：投送给手机 + 手机发来的文件
             VStack(alignment: .leading, spacing: 12) {
-                // 投送到手机区
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Label("投送 Mac 文件 / 文件夹到手机", systemImage: "arrow.up.doc.fill")
@@ -277,7 +677,6 @@ struct WirelessPairingSheetView: View {
                     return true
                 }
 
-                // 接收记录区
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Label("从手机接收的文件", systemImage: "arrow.down.circle.fill")
@@ -357,7 +756,7 @@ struct WirelessPairingSheetView: View {
         }
     }
 
-    // MARK: - 模式 2：无线调试全盘管理 + 开启教程
+    // MARK: - 模式 3：无线调试全盘管理 + 开启教程
 
     private var wirelessADBView: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -365,7 +764,6 @@ struct WirelessPairingSheetView: View {
                 adbMissingBanner
             }
 
-            // 如何开启无线调试分步教程卡片
             VStack(alignment: .leading, spacing: 8) {
                 Button {
                     withAnimation(.easeInOut(duration: 0.16)) {
@@ -685,6 +1083,47 @@ struct WirelessPairingSheetView: View {
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         quickDrop.addSharedFiles(panel.urls)
+    }
+
+    private func reconnectTrustedDevice(_ device: TrustedCompanionDevice) {
+        guard !companionConnecting else { return }
+        companionConnecting = true
+        companionMessage = nil
+        Task {
+            do {
+                try await appState.companionBackend.connectTrustedDevice(device)
+                await appState.refreshDevices()
+                companionIsError = false
+                companionMessage = "已成功连接到「\(device.name)」"
+            } catch {
+                companionIsError = true
+                companionMessage = error.localizedDescription
+            }
+            companionConnecting = false
+        }
+    }
+
+    private func connectCompanionManual(host: String, port: String) {
+        guard !companionConnecting,
+              let parsedPort = Int(port.trimmingCharacters(in: .whitespaces)) else {
+            companionIsError = true
+            companionMessage = "请输入有效的端口号"
+            return
+        }
+        companionConnecting = true
+        companionMessage = nil
+        Task {
+            do {
+                let connectedName = try await appState.companionBackend.connectManualEndpoint(host: host, port: parsedPort)
+                await appState.refreshDevices()
+                companionIsError = false
+                companionMessage = "已无线连接到「\(connectedName)」"
+            } catch {
+                companionIsError = true
+                companionMessage = error.localizedDescription
+            }
+            companionConnecting = false
+        }
     }
 
     private func installADB() {

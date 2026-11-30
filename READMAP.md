@@ -4,11 +4,12 @@
 
 ## 当前状态
 
-- 当前阶段：**`v0.2.1`（Build `3`）发版完成 -- 升级工程版本、更新 [CHANGELOG.md](CHANGELOG.md) 与内置历史记录、更新中英文 README 版本徽章，完成 Release `arm64` 编译、ad-hoc 验签、`DroidDock-0.2.1-arm64.dmg`（`3.0 MB` / `3129379` 字节）及 `.sha256` 打包，已创建标签 `v0.2.1` 并发布 GitHub Release；`USBMTPTests`（15/15）与 `DroidDockTests`（33/33）全部通过，0 Swift 编译器警告**
+- 当前阶段：**完成 `v0.3.0`（Mac Build `4` / Android `versionCode 2`）版本升级、全量双端验证、签名打包与本地部署 -- 签名校验通过的 `DroidDock-Companion.apk`（`3.0 MB` / `3156206` 字节，SHA-256 `f48dabc67e09bfe73e72174764da14d98af5d8e9c9cf86ccdc6ca164072eacf8`）已内嵌至 Mac Release 包 [DroidDock.app](file:///Applications/DroidDock.app)（PID `31132` 运行中）；`USBMTPTests`（15/15）、`DroidDockTests`（39/39，0 Swift 编译器警告）与 Android `CompanionServerTest`（5/5）全部通过，同步提交推送并发布 GitHub Release `v0.3.0`，待真机扫码验收**
 - 代码与产物：
-  - [project.pbxproj](DroidDock.xcodeproj/project.pbxproj) + [AppUpdateService.swift](DroidDock/Services/AppUpdateService.swift) + [CHANGELOG.md](CHANGELOG.md) + [README.md](README.md) + [README_EN.md](README_EN.md) + [AppUpdateTests.swift](DroidDock/Tests/AppUpdateTests.swift)：同步版本号至 `0.2.1`（Build `3`），补充 `0.2.1` 变更记录与单测断言。
-  - [dist/DroidDock-0.2.1-arm64.dmg](dist/DroidDock-0.2.1-arm64.dmg) + [dist/DroidDock-0.2.1-arm64.dmg.sha256](dist/DroidDock-0.2.1-arm64.dmg.sha256)：Release 安装包 SHA-256 为 `8d3ccd96fc8aa33e28302418032121f8cfafeb38a7bf046d8cd34a224e933d91`。
-- 下一步：保留本地 `/Applications/DroidDock.app` 现版本便于验证应用内自动升级检测与一键升级至 `v0.2.1`，或按用户指示直接覆盖本地安装或规划后续版本功能。
+  - `AndroidCompanion/`（[settings.gradle.kts](AndroidCompanion/settings.gradle.kts)、[app/build.gradle.kts](AndroidCompanion/app/build.gradle.kts)、[TrustStore.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/data/TrustStore.kt)、[PathSandbox.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/server/PathSandbox.kt)、[CompanionHttpServer.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/server/CompanionHttpServer.kt)、[AndroidStorageProvider.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/server/AndroidStorageProvider.kt)、[CompanionForegroundService.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/service/CompanionForegroundService.kt)、[CompanionTileService.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/service/CompanionTileService.kt)、[PairingClient.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/pairing/PairingClient.kt)、[QrScannerDialog.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/ui/QrScannerDialog.kt)、[MainActivity.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/ui/MainActivity.kt)、[CompanionServerTest.kt](AndroidCompanion/app/src/test/java/com/droiddock/companion/CompanionServerTest.kt)）：纯原生 Kotlin + Jetpack Compose 极简伴生端（JDK `ServerSocket` 轻量 HTTP/1.1 + `NsdManager` `_droiddock._tcp.` + CameraX/ZXing 零 GMS 扫码 + 控制中心快捷磁贴 + `MediaStore`/`ContentResolver.loadThumbnail` 硬件出图）。
+  - [DroidDock/Device/Companion/](DroidDock/Device/Companion/CompanionProvider.swift) + [FileProvider.swift](DroidDock/Device/FileProvider.swift) + [DeviceSession.swift](DroidDock/Device/DeviceSession.swift) + [ThumbnailPipeline.swift](DroidDock/Services/ThumbnailPipeline.swift) + [AppState.swift](DroidDock/App/AppState.swift) + [WirelessPairingSheetView.swift](DroidDock/UI/WirelessPairingSheetView.swift) + [CompanionTests.swift](DroidDock/Tests/CompanionTests.swift)：Mac 端接入 `CompanionFileProvider` / `CompanionDeviceBackend` / `CompanionPairingService`（支持局域网扫码下发 APK 与绑定），并将支持并发的无线设备缩略图槽位扩展至 `6` 路（USB MTP / ADB 维持单通道串行）。
+  - [package-app.sh](scripts/package-app.sh)：自动嵌入 `DroidDock-Companion.apk` 到 `DroidDock.app/Contents/Resources/` 并完成 `codesign` 与 DMG 打包（`v0.3.0` DMG `4.9 MB` / `5101129` 字节，SHA-256 `3a046eefaa5159693aeab71509ee3ed1fa3ddbe674800cdbcb810747e0c31146`）。
+- 下一步：由用户在真实 Android 手机点击 Mac 侧边栏「无线连接」，扫码下载安装并配对 `DroidDock-Companion.apk`，实测同网 Bonjour 自动发现、控制中心磁贴一键开关、相册并发出图及文件双向互传。
 
 ## 里程碑进度
 
@@ -20,7 +21,7 @@
 | M2 | 传输：下载、上传、队列、托盘、拖拽、冲突策略 | 🔄 代码与单测完成（待实机 1 GB 双向传输验收） | 1 GB 级混合批量双向成功；取消与断线无残留 `.part` |
 | M3 | 相册与缩略图：索引、网格、缓存、预览（含双击放大与 `←`/`→` 切换） | 🔄 代码与单测完成（待实机多张大图与 Quick Look 验收） | 5000 张首屏可交互、滚动流畅、重连增量刷新、图片双击放大/方向键切换 |
 | M4 | 打磨与分发：品牌 Logo、诊断导出、签名与 DMG 打包 | ✅ 代码、Release 构建与签名打包完成 | Release `DroidDock.app` 与 `.dmg` 校验通过并运行 |
-| M5 | 二期 · 双模式同网无线连接：默认新手扫码快传 + 无线调试全盘管理 | 🔄 代码、打包与单测完成（待真机验收） | 手机相机扫码互传不断网、无线调试引导与同 Wi-Fi 秒连 |
+| M5 | 二期 · 三模式同网无线连接：伴生 App（全盘并发）+ 扫码快传 + 无线调试 | 🔄 代码、APK/macOS 双端打包与单元/回环测试完成（待真机验收） | 手机扫码装 APK/配对、控制中心磁贴秒连、并发缩略图与双向互传 |
 
 ## 已确定的技术决策（2026-11-16）
 
@@ -40,6 +41,48 @@
 - 设计稿 HTML 为打包页面，未做视觉评审。
 
 ## 开发日志
+
+### 2026-11-30 10:55 -- 升级发布 `v0.3.0`（Mac Build `4` / Android `versionCode 2`）
+- 发版内容：
+  1. **双端版本元信息与内置更新记录同步**：将 [project.pbxproj](DroidDock.xcodeproj/project.pbxproj) 升至 `0.3.0`（`CURRENT_PROJECT_VERSION = 4`）、[app/build.gradle.kts](AndroidCompanion/app/build.gradle.kts) 升至 `versionCode = 2` / `versionName = "0.3.0"`；更新 [CHANGELOG.md](CHANGELOG.md)、[AppUpdateService.swift](DroidDock/Services/AppUpdateService.swift)（新增 `0.3.0` 内置版本记录与回退版本）、[AppUpdateTests.swift](DroidDock/Tests/AppUpdateTests.swift) 与中英文 README 版本徽章。
+  2. **双端验证与签名打包**：Android `./gradlew testDebugUnitTest assembleRelease` **5/5** 通过，产出的 [DroidDock-Companion.apk](dist/DroidDock-Companion.apk)（`3156206` 字节 / `3.0 MB`，SHA-256 `f48dabc67e09bfe73e72174764da14d98af5d8e9c9cf86ccdc6ca164072eacf8`）通过 `apksigner` v2 与 `aapt2` 验证；`USBMTPTests` **15/15**、`xcodebuild test` **39/39** 通过（0 编译器警告）；[package-app.sh](scripts/package-app.sh) 打包产出内嵌同校验值 APK 的 [DroidDock-0.3.0-arm64.dmg](dist/DroidDock-0.3.0-arm64.dmg)（`5101129` 字节 / `4.9 MB`，SHA-256 `3a046eefaa5159693aeab71509ee3ed1fa3ddbe674800cdbcb810747e0c31146`），已签名校验并覆盖运行 `/Applications/DroidDock.app`（PID `31132`），同步提交并发布 GitHub Release `v0.3.0`。
+
+### 2026-11-30 10:39 -- 二轮代码复核确认及全套项目文档同步更新
+- 复核结论：
+  - 对上一轮 8 项修复（`PairingClient.kt`、`QrScannerDialog.kt`、`CompanionHttpServer.kt`、`AndroidManifest.xml`、`AndroidStorageProvider.kt`、`MainActivity.kt`、`CompanionForegroundService.kt`、`CompanionClient.swift`、`CompanionPairingService.swift`、`CompanionProvider.swift`、`WirelessPairingSheetView.swift`、`AppState.swift`）执行逐文件 diff 与源码二轮审查，确认并发隔离、锁保护、生命周期解绑、路径沙箱与边界校验均无新增缺陷。
+- 文档同步：
+  - [AGENTS.md](AGENTS.md)：补充 M5 三模式无线范围、`MTPProvider`/`CompanionProvider`/`ADBProvider` 分层命名、`DeviceSession` 与 `ThumbnailPipeline` 6 路并发规则及完整双端构建/验证命令。
+  - [README.md](README.md) 与 [README_EN.md](README_EN.md)：同步视频局部首帧封面预览、6 路并发缩略图、三模式无线连接（极简伴生 App + 扫码网页快传 + 无线调试）、Android 10--15 兼容、APK 构建及打包自动嵌入流程。
+  - [DroidDock-Dev-Spec.md](docs/DroidDock-Dev-Spec.md) 与 [架构演进与关键排障笔记.md](docs/架构演进与关键排障笔记.md)：更新 `FileProvider` 并发通道与扩展接口说明、修正 CameraX 描述、沉淀伴生端排障加固细节及远程视频首帧按需提取流程。
+- 验证（2026-11-30 10:39）：
+  - 脚本校验通过：全部更新文档的本地链接解析正确且无违规全角破折号；本机已部署运行的 [DroidDock.app](file:///Applications/DroidDock.app) 与 `dist/` 产物同最近一次全量构建一致，未发生源码改动。
+
+### 2026-11-30 07:07 -- 全局代码审查 8 项修复（4 P0 + 4 P1）并重打包部署
+- 修复内容（P0 高优先级 4 项）：
+  1. **消除首次扫码配对鉴权竞态**：[PairingClient.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/pairing/PairingClient.kt) 改为在发起 `POST /pair/complete` 前预先持久化 `authToken`（失败或拒绝时回滚恢复），避免 Mac 收到 `200 OK` 后立即探活 `GET /v1/info` 遭遇 `401` 竞态。
+  2. **修复扫码黑框与相机生命周期泄漏**：[QrScannerDialog.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/ui/QrScannerDialog.kt) 为遮罩 `Canvas` 增加 `CompositingStrategy.Offscreen` 避免 `BlendMode.Clear` 变纯黑；在 `DisposableEffect.onDispose` 中解绑 `ProcessCameraProvider.unbindAll()` 并防止关闭后延迟绑定；`decodeQrFromImageProxy` 读取前先执行 `buffer.rewind()`。
+  3. **支持 HTTP `Expect: 100-continue` 握手**：[CompanionHttpServer.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/server/CompanionHttpServer.kt) 在 `PUT /v1/file` 与 `POST /v1/mkdir` 读取请求体前检测 `Expect: 100-continue` 并立即回发 `HTTP/1.1 100 Continue`，避免 Mac 端 `URLSession.upload` 等待超时卡顿。
+  4. **精确映射下载取消并消除启动竞态**：[CompanionClient.swift](DroidDock/Device/Companion/CompanionClient.swift) 在 `StreamingDownloadCoordinator` 新增受锁保护的 `cancelledByCaller` 状态与启动前取消检查，确保用户取消下载精确抛出 `CancellationError()` 而非被误记为传输失败。
+- 修复内容（P1 中优先级 4 项）：
+  5. **APK 下载 `HEAD` 支持、`Content-Length` 边界防护与无 Wi-Fi 提示**：[CompanionPairingService.swift](DroidDock/Device/Companion/CompanionPairingService.swift) 新增 `HEAD /apk`、`HEAD /download/DroidDock-Companion.apk` 响应、严格校验 `0...65536` 范围的 `Content-Length` 并在配对成功后立即轮换一次性口令；[WirelessPairingSheetView.swift](DroidDock/UI/WirelessPairingSheetView.swift) 在未连 Wi-Fi 时展示明确状态提示而非无限转圈。
+  6. **重配对换 Token 重挂载、`.failed` 错误展示、后端 `deinit` 与自动选中**：[CompanionProvider.swift](DroidDock/Device/Companion/CompanionProvider.swift) 在 `authToken` 变更时重新发射 `.attached`/`.ready` 刷新 `DeviceSession`，并在 `deinit` 中取消探活任务及停止 Bonjour 浏览；[WirelessPairingSheetView.swift](DroidDock/UI/WirelessPairingSheetView.swift) 同步展示 `.failed` 配对失败原因；[AppState.swift](DroidDock/App/AppState.swift) 配对成功后自动选中新接入的无线伴侣设备。
+  7. **Android 10 写存储权限与动态只读虚拟根目录**：[AndroidManifest.xml](AndroidCompanion/app/src/main/AndroidManifest.xml)、[MainActivity.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/ui/MainActivity.kt) 与 [AndroidStorageProvider.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/server/AndroidStorageProvider.kt) 补全 API 29 `WRITE_EXTERNAL_STORAGE` 与 `requestLegacyExternalStorage="true"` 声明及读写双授；相册只读模式改为 `buildVirtualMediaNodes` 动态聚合 `DCIM`、`Pictures`、`Movies` 等实际顶层媒体目录并按优先序排列。
+  8. **前台服务安全停止与强杀磁贴同步**：[CompanionForegroundService.kt](AndroidCompanion/app/src/main/java/com/droiddock/companion/service/CompanionForegroundService.kt) 将 `stop(context)` 改为 `stopService` 避免后台启动限制异常，并在 `onDestroy()` 中触发快捷磁贴刷新。
+- 验证与部署（2026-11-30 07:07）：
+  - Android `./gradlew testDebugUnitTest assembleRelease`：[CompanionServerTest.kt](AndroidCompanion/app/src/test/java/com/droiddock/companion/CompanionServerTest.kt) **5/5** 通过（含新增 `Expect: 100-continue` 与动态虚拟根目录测试）；`dist/DroidDock-Companion.apk`（`3156202` 字节）`apksigner verify`（v2 scheme）通过，`aapt2` 验证合并清单包含 `WRITE_EXTERNAL_STORAGE (maxSdkVersion='29')` 与 `requestLegacyExternalStorage=true`。
+  - Mac 端：`USBMTPTests` **15/15** 通过；`xcodebuild test` **39/39** 通过（含 [CompanionTests.swift](DroidDock/Tests/CompanionTests.swift) 新增 `HEAD` 探测、负值/超大 `Content-Length` 拦截、一次性口令轮换、下载取消 `CancellationError` 与 Token 轮换重挂载验证），0 Swift 编译警告；`import USBMTP` 仅限 `MTPProvider.swift`，`DroidDock/Device/Companion/*.swift` 0 强制解包。
+  - 执行 [package-app.sh](scripts/package-app.sh) 生成带最新内嵌 APK 的 Release 包并校验 `dist/DroidDock-Companion.apk` 与内嵌 APK SHA-256 完全一致（`12dcd638ff8bb425a54bb0f4b287fa6557a1e7127b81a1d20e41dcdd5294cc76`），产出 `dist/DroidDock-0.2.1-arm64.dmg`（`4.9 MB` / `5100689` 字节，SHA-256 `09a6ab97093020051b36d7c9a8bb6b6e4a85a56a68b1bdc5eb111d6ec19647ae`）；覆盖更新并严格签名校验 `/Applications/DroidDock.app` 后已重启运行（PID `25030`），开发期临时缓存已清理。
+
+### 2026-11-29 22:06 -- 新增 Android 伴生 App（`AndroidCompanion`）与 Mac 端三模式无线接入及并发缩略图改造
+- 改动与新增：
+  1. **Android 端伴生子工程（`AndroidCompanion/`，API 29--35）**：安装命令行 Android SDK（`platform-tools 37.0.3`、`platforms;android-35`、`build-tools;35.0.0`）与 `Gradle 8.13`，搭建零 GMS 依赖 Kotlin + Jetpack Compose 工程；实现基于 JDK `ServerSocket` + 协程的 8 接口并发 HTTP/1.1 引擎（`Bearer Token` 鉴权、`PathSandbox` 路径防穿越及 `+` 号兼容 RFC 3986 URL 解码、`Range` 分片读取、`.droiddock-part` 原子写入与媒体库扫描刷新）、`NsdManager`（`_droiddock._tcp.`）广播、带通知停止按钮的前台服务与控制中心 `TileService` 快捷磁贴、CameraX + `zxing-core` 二维码扫描配对及系统权限/电池优化引导单页 UI。
+  2. **Mac 端 `Companion` 设备层与并发加速**：在 `FileProvider` / `DeviceSession` 新增 `supportsConcurrentThumbnails`，在 [ThumbnailPipeline.swift](DroidDock/Services/ThumbnailPipeline.swift) 为支持并发的伴生设备开放 `6` 路 LIFO 并发缩略图槽位（USB MTP 与 ADB 保持 `1` 路串行）；新增 `DroidDock/Device/Companion/`（[CompanionModels.swift](DroidDock/Device/Companion/CompanionModels.swift)、[CompanionClient.swift](DroidDock/Device/Companion/CompanionClient.swift)、[CompanionPairingService.swift](DroidDock/Device/Companion/CompanionPairingService.swift)、[CompanionProvider.swift](DroidDock/Device/Companion/CompanionProvider.swift)）接入 [AppState.swift](DroidDock/App/AppState.swift) 的 `CompositeDeviceBackend`，实现 Bonjour 自动发现、局域网 APK 分发页、扫码绑定、手动 IP 兜底与断线防抖。
+  3. **三模式无线弹窗与打包嵌入**：更新 [WirelessPairingSheetView.swift](DroidDock/UI/WirelessPairingSheetView.swift) 将「伴生 App（推荐 · 全盘与相册）」作为默认无线模式并保留「浏览器快传」与「无线调试」；更新 [package-app.sh](scripts/package-app.sh) 自动将 `DroidDock-Companion.apk` 嵌入 `DroidDock.app/Contents/Resources/`；同步更新 [DroidDock-Dev-Spec.md](docs/DroidDock-Dev-Spec.md)、[AGENTS.md](AGENTS.md) 与 [.gitignore](.gitignore)。
+- 验证与部署（2026-11-29 22:06）：
+  - `USBMTP` 引入边界保持仅限 [MTPProvider.swift](DroidDock/Device/MTP/MTPProvider.swift)，非测试 `Companion` Swift 代码 0 `!` 强制解包。
+  - Android 端 `./gradlew testDebugUnitTest assembleRelease`：**3/3** 通过（`CompanionServerTest`），R8 精简签名产出 `dist/DroidDock-Companion.apk`（`3.0 MB` / `3156146` 字节），`apksigner verify`（v2 scheme）通过。
+  - Mac 端 `Packages/USBMTP` `swift test`：**15/15** 通过；`xcodebuild ... build test`：**37/37** 通过（含 [CompanionTests.swift](DroidDock/Tests/CompanionTests.swift) 4 项新增用例），0 Swift 编译器警告。
+  - 执行 [package-app.sh](scripts/package-app.sh) 产出嵌入 APK 的 Release 安装包与 [DroidDock-0.2.1-arm64.dmg](dist/DroidDock-0.2.1-arm64.dmg)（`4.8 MB` / `5084314` 字节，SHA-256 `430d57ec45d419ca3e48cfb3d2af765d9aa06d3e4c41888376afaa210b2d0d8c`），`codesign --verify --deep --strict` 校验通过，已覆盖安装并启动 `/Applications/DroidDock.app`（PID `10153` 运行中），开发期构建缓存已清理。
 
 ### 2026-11-27 22:15 -- 升级至 `v0.2.1`（Build `3`）并发布 GitHub Release
 - 变更与发版内容：

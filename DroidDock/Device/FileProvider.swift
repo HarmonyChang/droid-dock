@@ -114,6 +114,7 @@ typealias BatteryChargingState = DeviceStatusInfo.ChargingState
 typealias DeviceNetworkType = DeviceStatusInfo.NetworkType
 
 protocol FileProvider: Sendable {
+    var supportsConcurrentThumbnails: Bool { get }
     func storages() async throws -> [StorageInfo]
     func list(dir: String, storage: UInt32) async throws -> [RemoteNode]
     func listMedia(storage: UInt32, limit: Int) async throws -> [RemoteNode]
@@ -127,6 +128,10 @@ protocol FileProvider: Sendable {
 }
 
 extension FileProvider {
+    var supportsConcurrentThumbnails: Bool {
+        false
+    }
+
     func upload(from url: URL, toDir: String, storage: UInt32, progress: @Sendable (UInt64) -> Void) async throws -> RemoteNode {
         try await upload(from: url, toDir: toDir, remoteName: nil, storage: storage, progress: progress)
     }

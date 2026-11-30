@@ -44,6 +44,11 @@
 		A10000230000000000000023 /* AppUpdateService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000220000000000000022 /* AppUpdateService.swift */; };
 		A10000240000000000000024 /* AppUpdateSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000230000000000000023 /* AppUpdateSheetView.swift */; };
 		A10000250000000000000025 /* AppUpdateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000240000000000000024 /* AppUpdateTests.swift */; };
+		A10000260000000000000026 /* CompanionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000250000000000000025 /* CompanionModels.swift */; };
+		A10000270000000000000027 /* CompanionClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000260000000000000026 /* CompanionClient.swift */; };
+		A10000280000000000000028 /* CompanionPairingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000270000000000000027 /* CompanionPairingService.swift */; };
+		A10000290000000000000029 /* CompanionProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000280000000000000028 /* CompanionProvider.swift */; };
+		A100002A000000000000002A /* CompanionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000290000000000000029 /* CompanionTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -93,6 +98,11 @@
 		B10000220000000000000022 /* AppUpdateService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateService.swift; sourceTree = "<group>"; };
 		B10000230000000000000023 /* AppUpdateSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateSheetView.swift; sourceTree = "<group>"; };
 		B10000240000000000000024 /* AppUpdateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateTests.swift; sourceTree = "<group>"; };
+		B10000250000000000000025 /* CompanionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionModels.swift; sourceTree = "<group>"; };
+		B10000260000000000000026 /* CompanionClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionClient.swift; sourceTree = "<group>"; };
+		B10000270000000000000027 /* CompanionPairingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionPairingService.swift; sourceTree = "<group>"; };
+		B10000280000000000000028 /* CompanionProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionProvider.swift; sourceTree = "<group>"; };
+		B10000290000000000000029 /* CompanionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionTests.swift; sourceTree = "<group>"; };
 		B20000010000000000000001 /* DroidDock.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DroidDock.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000020000000000000002 /* DroidDockTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DroidDockTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -174,6 +184,7 @@
 				B100000B000000000000000B /* DeviceManager.swift */,
 				G10000060000000000000006 /* MTP */,
 				G100000C000000000000000C /* ADB */,
+				G100000D000000000000000D /* Companion */,
 			);
 			path = Device;
 			sourceTree = "<group>";
@@ -194,6 +205,17 @@
 				B100001F000000000000001F /* ADBProvider.swift */,
 			);
 			path = ADB;
+			sourceTree = "<group>";
+		};
+		G100000D000000000000000D /* Companion */ = {
+			isa = PBXGroup;
+			children = (
+				B10000250000000000000025 /* CompanionModels.swift */,
+				B10000260000000000000026 /* CompanionClient.swift */,
+				B10000270000000000000027 /* CompanionPairingService.swift */,
+				B10000280000000000000028 /* CompanionProvider.swift */,
+			);
+			path = Companion;
 			sourceTree = "<group>";
 		};
 		G10000070000000000000007 /* Support */ = {
@@ -223,6 +245,7 @@
 				B10000150000000000000015 /* TransferTests.swift */,
 				B10000190000000000000019 /* MediaAndThumbnailTests.swift */,
 				B10000240000000000000024 /* AppUpdateTests.swift */,
+				B10000290000000000000029 /* CompanionTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -367,6 +390,10 @@
 				A10000220000000000000022 /* QuickDropWebServer.swift in Sources */,
 				A10000230000000000000023 /* AppUpdateService.swift in Sources */,
 				A10000240000000000000024 /* AppUpdateSheetView.swift in Sources */,
+				A10000260000000000000026 /* CompanionModels.swift in Sources */,
+				A10000270000000000000027 /* CompanionClient.swift in Sources */,
+				A10000280000000000000028 /* CompanionPairingService.swift in Sources */,
+				A10000290000000000000029 /* CompanionProvider.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -379,6 +406,7 @@
 				A10000160000000000000016 /* TransferTests.swift in Sources */,
 				A100001A000000000000001A /* MediaAndThumbnailTests.swift in Sources */,
 				A10000250000000000000025 /* AppUpdateTests.swift in Sources */,
+				A100002A000000000000002A /* CompanionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -441,7 +469,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -452,7 +480,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.2.1;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.droiddock.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
@@ -465,7 +493,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -476,7 +504,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.2.1;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.droiddock.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};

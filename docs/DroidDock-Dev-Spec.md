@@ -88,7 +88,7 @@ protocol DeviceBackend: Sendable { func events() -> AsyncStream<DeviceEvent>; fu
 
 约束：
 
-- **【决策】串行化**：每台设备一个 `DeviceSession` actor，该设备所有 `FileProvider` 调用都经它串行执行。MTP 会话基本不支持并发事务。
+- **【决策】会话与并发策略**：每台设备的 `FileProvider` 调用默认经 `DeviceSession` actor 串行执行（USB MTP 与 ADB 会话保持单通道串行）；对于声明 `supportsConcurrentThumbnails == true` 的伴生 HTTP 后端，仅放行缩略图并发加载（`ThumbnailPipeline` 最多 6 路），其余扩展能力包括 `listMedia(storage:limit:)`、`readPartial(_:offset:length:)` 与 `deviceStatus()`。
 - **【决策】热插拔**：用 IOKit `IOServiceAddMatchingNotification`（first-match 与 terminated）作为触发器，触发后重新枚举设备。具体 USB 接口类匹配以实机为准，不硬编码。
 - **【决策】断线处理**：任何调用遇到断线都抛 `.disconnected`，会话销毁，未完成传输标记失败并保留 `.part` 清理逻辑。
 
@@ -126,9 +126,9 @@ protocol DeviceBackend: Sendable { func events() -> AsyncStream<DeviceEvent>; fu
 **缩略图流水线**（按顺序，命中即停）：内存 `NSCache` → 磁盘缓存 → 后端原生缩略图（`FileProvider.thumbnail`）→ 兜底：下载到临时文件后，照片用 ImageIO `CGImageSourceCreateThumbnailAtIndex`、视频用 `AVAssetImageGenerator` 生成，写入缓存。
 
 - 缩略图最长边 320 px；磁盘缓存键为 `sha1(deviceID|storage|path|size|mtime)`；默认总上限 2 GB，LRU 淘汰，位于系统 Caches 目录。
-- 设备 IO 遵守第 4 节串行约束；Mac 侧解码并发上限为 `min(4, 核心数)`。
+- 设备 IO 遵守第 4 节通道策略（USB MTP 与 ADB 严格串行；伴生 HTTP 设备允许最多 6 路并发缩略图请求）；Mac 侧解码并发上限为 `min(4, 核心数)`。
 - 可见优先与原图抢占：设备缩略图调度采用 LIFO（最新可见单元格优先）并缓存解码后位图；双击打开大图时自动暂停后台缩略图设备 I/O，优先全速读取原图并在 `MTPSession` 中安全排空取消的小中体积事务，避免管道残余导致后续预览失败。
-- 局部 EXIF 缩略图兜底：对无原生 `GetThumb` 的照片，通过 `GetPartialObject` 读取前 128 KB 仅提取内嵌 EXIF 缩略图（不强解残缺主图），整文件下载兜底限制在照片 4 MB / 视频 2 MB 以内。
+- 局部 EXIF 缩略图与视频封面兜底：对无原生 `GetThumb` 的照片，通过 `GetPartialObject` 读取前 128 KB 仅提取内嵌 EXIF 缩略图（不强解残缺主图）；对远程 MP4/MOV/M4V/3GP 视频通过 `readPartial`（`RemoteVideoResourceLoader`，128 KB 块缓存 / 4 MB 预算）按需拉取索引与首帧生成封面并同步展示于列表视图；整文件下载兜底限制在照片 4 MB / 视频 2 MB 以内。
 - **预览与查看**：双击照片打开内建高清图片查看器（后台按最长边 6144 px 预解码原图、高插值锐利缩放，支持**双击图片在 1.0x ↔ 2.5x 间放大/还原**、双指捏合 1.0x–4.0x、拖拽平移、左右切换相邻照片并静默预取下一张，并在**右上角半透明浮窗展示图片尺寸、格式大小、相机/镜头与光圈快门 ISO 等 EXIF 拍摄参数**）；空格键触发图片查看器或调用系统 `QLPreviewPanel` 预览视频与文档。
 
 ## 7. UI 规格
@@ -160,10 +160,11 @@ protocol DeviceBackend: Sendable { func events() -> AsyncStream<DeviceEvent>; fu
 - **M1 设备层与文件视图**：热插拔、存储列表、目录导航、锁定态识别。验收：拔插设备 UI 正确更新，锁屏有明确提示。
 - **M2 传输**：下载、上传、队列、托盘、拖入拖出、冲突策略。验收：混合 1 GB 级文件批量双向传输成功，取消与断线后无残留 `.part` 文件。
 - **M3 相册与缩略图**：媒体索引、网格、缓存、预览。验收：5000 张照片的相册首屏可交互，滚动无明显卡顿，重连后增量刷新。
-- **M4 打磨与分发**：品牌 Logo 与 `AppIcon.appiconset`、错误与空状态补全、进程内日志导出（`OSLogStore`）、`codesign` 签名与 `.dmg` 安装包（[package-app.sh](scripts/package-app.sh)）。验收：独立构建的 `dist/DroidDock.app` 与 `.dmg` 签名校验通过并在本机可安装运行。
-- **M5（第二阶段）双模式同网无线传输与连接**：
-  - **默认 · 新手扫码快传（[QuickDropWebServer](DroidDock/Services/QuickDropWebServer.swift)）**：Mac 端基于 `Network.framework` 启动带一次性安全令牌的局域网 HTTP 传图/传文件/传文件夹服务，手机相机或微信/浏览器扫码即开极简中文网页（免安装端侧 App、免开开发者选项、手机不断网），支持手机批量传图/视频或整个文件夹（保留目录结构）到 Mac，以及 Mac 拖放文件或文件夹后在手机端按 3 列缩略图网格预览相册（含全屏大图/视频灯箱切换）并一键 ZIP 打包下载文件夹。
-  - **进阶 · 同网无线调试发现与扫码直连**：基于 Android 系统内置无线调试 + Bonjour（`_adb-tls-connect._tcp.` / `_adb-tls-pairing._tcp.`）实现同一 Wi-Fi 下自动发现、扫码配对（`WIFI:T:ADB;S:...;P:...;;`）与 6 位配对码直连，不切换热点、不影响手机正常上网，并通过 [ADBFileProvider](DroidDock/Device/ADB/ADBProvider.swift) 与 [CompositeDeviceBackend](DroidDock/Device/DeviceManager.swift) 无缝接入统一相册、缩略图与双向拖拽传输（界面内置各品牌手机无线调试分步开启教程）。
+- **M4 打磨与分发**：品牌 Logo 与 `AppIcon.appiconset`、错误与空状态补全、进程内日志导出（`OSLogStore`）、`codesign` 签名与 `.dmg` 安装包（[package-app.sh](../scripts/package-app.sh)）。验收：独立构建的 `dist/DroidDock.app` 与 `.dmg` 签名校验通过并在本机可安装运行。
+- **M5（第二阶段）三模式同网无线传输与连接**：
+  - **推荐 · 极简 Android 伴生 App（`AndroidCompanion/` + [CompanionFileProvider](../DroidDock/Device/Companion/CompanionProvider.swift)）**：新增独立 Kotlin/Compose Android 子工程（`com.droiddock.companion`，Android 10--15 / API 29--35），采用纯 JDK `ServerSocket` + 协程轻量 HTTP/1.1 引擎（支持 `Expect: 100-continue` 握手与 `Range` 分片流式读取）、`NsdManager`（`_droiddock._tcp.`）、CameraX + `com.google.zxing:core`（Apache 2.0 许可证，因无需 GMS 即可兼容国内 Android 手机扫码，而系统相机 API 不直接提供统一二维码解析封装）与 `MediaStore`/`ContentResolver.loadThumbnail` 硬件出图；首次通过 Mac 无线弹窗（支持 `GET`/`HEAD` 下载探测与一次性口令轮换）局域网下载 APK 并扫码预落盘完成 `authToken` 绑定后，日常点亮开关或控制中心磁贴即可同网自动发现秒连，并在 Mac 端放开 6 路并发缩略图拉取。权限兼顾 API 30+ `MANAGE_EXTERNAL_STORAGE`、API 29 `READ/WRITE_EXTERNAL_STORAGE`（`requestLegacyExternalStorage`），以及无全盘权限时动态聚合顶层相册目录的只读模式。
+  - **兼容 · 新手扫码快传（[QuickDropWebServer](../DroidDock/Services/QuickDropWebServer.swift)）**：Mac 端基于 `Network.framework` 启动带一次性安全令牌的局域网 HTTP 传图/传文件/传文件夹服务，手机相机或微信/浏览器扫码即开极简中文网页（免安装端侧 App、免开开发者选项、手机不断网），支持手机批量传图/视频或整个文件夹（保留目录结构）到 Mac，以及 Mac 拖放文件或文件夹后在手机端按 3 列缩略图网格预览相册（含全屏大图/视频灯箱切换）并一键 ZIP 打包下载文件夹。
+  - **进阶 · 同网无线调试发现与扫码直连**：基于 Android 系统内置无线调试 + Bonjour（`_adb-tls-connect._tcp.` / `_adb-tls-pairing._tcp.`）实现同一 Wi-Fi 下自动发现、扫码配对（`WIFI:T:ADB;S:...;P:...;;`）与 6 位配对码直连，不切换热点、不影响手机正常上网，并通过 [ADBFileProvider](../DroidDock/Device/ADB/ADBProvider.swift) 与 [CompositeDeviceBackend](../DroidDock/Device/DeviceManager.swift) 无缝接入统一相册、缩略图与双向拖拽传输（界面内置各品牌手机无线调试分步开启教程）。
 
 ## 9. 工程约定
 

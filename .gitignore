@@ -11,3 +11,9 @@ dist/
 .vscode/
 .gemini/
 .agents/
+AndroidCompanion/.gradle/
+AndroidCompanion/build/
+AndroidCompanion/app/build/
+AndroidCompanion/local.properties
+*.jks
+*.keystore

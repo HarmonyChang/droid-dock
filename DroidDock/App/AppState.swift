@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// 应用级状态装配：协调 USB/Wi-Fi 双模 `DeviceManager`、`BrowserModel`、`TransferModel`、`ADBDiscoveryService` 与界面主题配色。
+/// 应用级状态装配：协调 USB MTP、无线伴生 App 与无线 ADB 三模 `DeviceManager`、`BrowserModel`、`TransferModel` 与界面主题配色。
 @MainActor
 @Observable
 final class AppState {
@@ -9,6 +9,9 @@ final class AppState {
 
     let adbClient: ADBClient
     let adbDiscovery: ADBDiscoveryService
+    let companionTrustStore: CompanionTrustStore
+    let companionPairingService: CompanionPairingService
+    let companionBackend: CompanionDeviceBackend
     let quickDropServer: QuickDropWebServer
     let deviceManager: DeviceManager
     let browser: BrowserModel
@@ -16,6 +19,8 @@ final class AppState {
     let updateService: AppUpdateService
     var showWirelessPairingSheet = false
     var showUpdateSheet = false
+    private(set) var discoveredCompanionEndpoints: [DiscoveredCompanionEndpoint] = []
+    private(set) var trustedCompanionDevices: [TrustedCompanionDevice] = []
     private(set) var currentDeviceStatus: DeviceStatusInfo?
     private(set) var isRefreshingDeviceStatus = false
     var palette: ElegantPalette {
@@ -32,8 +37,12 @@ final class AppState {
     convenience init() {
         let client = ADBClient()
         let discovery = ADBDiscoveryService(adbClient: client)
+        let trustStore = CompanionTrustStore()
+        let companionPairing = CompanionPairingService(trustStore: trustStore)
+        let companionBackend = CompanionDeviceBackend(trustStore: trustStore)
         let backend = CompositeDeviceBackend(backends: [
             MTPDeviceBackend(),
+            companionBackend,
             ADBDeviceBackend(client: client, discovery: discovery),
         ])
         self.init(
@@ -42,6 +51,9 @@ final class AppState {
             transferModel: TransferModel(),
             adbClient: client,
             adbDiscovery: discovery,
+            companionTrustStore: trustStore,
+            companionPairingService: companionPairing,
+            companionBackend: companionBackend,
             quickDropServer: QuickDropWebServer(),
             updateService: AppUpdateService()
         )
@@ -53,22 +65,44 @@ final class AppState {
         transferModel: TransferModel = TransferModel(),
         adbClient: ADBClient = ADBClient(),
         adbDiscovery: ADBDiscoveryService? = nil,
+        companionTrustStore: CompanionTrustStore = CompanionTrustStore(),
+        companionPairingService: CompanionPairingService? = nil,
+        companionBackend: CompanionDeviceBackend? = nil,
         quickDropServer: QuickDropWebServer? = nil,
         updateService: AppUpdateService? = nil
     ) {
         self.adbClient = adbClient
         let resolvedDiscovery = adbDiscovery ?? ADBDiscoveryService(adbClient: adbClient)
         self.adbDiscovery = resolvedDiscovery
+        self.companionTrustStore = companionTrustStore
+        let resolvedPairing = companionPairingService ?? CompanionPairingService(trustStore: companionTrustStore)
+        self.companionPairingService = resolvedPairing
+        let resolvedCompanionBackend = companionBackend ?? CompanionDeviceBackend(trustStore: companionTrustStore)
+        self.companionBackend = resolvedCompanionBackend
         self.quickDropServer = quickDropServer ?? QuickDropWebServer()
         self.deviceManager = deviceManager
         self.browser = browser
         self.transferModel = transferModel
         self.updateService = updateService ?? AppUpdateService()
+        self.trustedCompanionDevices = companionTrustStore.trustedDevices()
         if let saved = UserDefaults.standard.string(forKey: Self.paletteDefaultsKey),
            let parsed = ElegantPalette(rawValue: saved) {
             self.palette = parsed
         } else {
             self.palette = .songIndigo
+        }
+        resolvedCompanionBackend.configureOnDiscoveredUpdate { [weak self] list in
+            self?.discoveredCompanionEndpoints = list
+        }
+        resolvedPairing.configureOnDevicePaired { [weak self] pairedDevice in
+            guard let self else { return }
+            self.trustedCompanionDevices = self.companionTrustStore.trustedDevices()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                try? await self.companionBackend.connectTrustedDevice(pairedDevice)
+                await self.refreshDevices()
+                self.deviceManager.selectDevice(CompanionDeviceBackend.wrappedDeviceID(from: pairedDevice.deviceID))
+            }
         }
         resolvedDiscovery.configureOnConnected { [weak deviceManager] in
             Task { await deviceManager?.refresh() }
@@ -148,6 +182,15 @@ final class AppState {
     func refreshDevices() async {
         await deviceManager.refresh()
         await syncWithCurrentDeviceIfNeeded(forceReload: true)
+    }
+
+    func refreshTrustedCompanionDevices() {
+        trustedCompanionDevices = companionTrustStore.trustedDevices()
+    }
+
+    func removeTrustedCompanionDevice(deviceID: String) {
+        companionBackend.disconnectAndForget(deviceID: deviceID)
+        trustedCompanionDevices = companionTrustStore.trustedDevices()
     }
 
     func selectDevice(_ id: DeviceID) async {

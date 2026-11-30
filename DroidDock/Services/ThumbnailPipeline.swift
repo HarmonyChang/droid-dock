@@ -19,10 +19,10 @@ actor ThumbnailPipeline {
     private let maxConcurrentDecodes: Int
     private var activeDecodes = 0
     private var decodeWaiters: [CheckedContinuation<Void, Never>] = []
-    private var isDeviceSlotBusy = false
+    private var activeDeviceSlots = 0
     private var isPreviewPrioritized = false
     private var isTransferPrioritized = false
-    private var deviceSlotWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
+    private var deviceSlotWaiters: [(id: UUID, maxSlots: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
     init(
         cacheDirectory: URL? = nil,
@@ -119,7 +119,8 @@ actor ThumbnailPipeline {
         try Task.checkCancellation()
 
         // 第三/四级需要访问设备：走 LIFO 栈调度（当前视口最新可见图片优先）并让路高清原图下载
-        return try await withDeviceThumbnailSlot {
+        let maxDeviceSlots = session.supportsConcurrentThumbnails ? 6 : 1
+        return try await withDeviceThumbnailSlot(maxSlots: maxDeviceSlots) {
             if let memHit = memoryCache.data(forKey: key) {
                 return memHit
             }
@@ -242,8 +243,9 @@ actor ThumbnailPipeline {
         enforceDiskLimit()
     }
 
-    private func withDeviceThumbnailSlot<T: Sendable>(_ work: () async throws -> T) async throws -> T {
-        while isDeviceSlotBusy || isPreviewPrioritized || isTransferPrioritized {
+    private func withDeviceThumbnailSlot<T: Sendable>(maxSlots: Int, _ work: () async throws -> T) async throws -> T {
+        let clampedLimit = max(1, maxSlots)
+        while activeDeviceSlots >= clampedLimit || isPreviewPrioritized || isTransferPrioritized {
             if Task.isCancelled {
                 wakeNextDeviceWaiterIfPossible()
                 throw CancellationError()
@@ -251,12 +253,12 @@ actor ThumbnailPipeline {
             let waiterID = UUID()
             await withTaskCancellationHandler {
                 await withCheckedContinuation { continuation in
-                    if !isDeviceSlotBusy && !isPreviewPrioritized && !isTransferPrioritized && !Task.isCancelled {
+                    if activeDeviceSlots < clampedLimit && !isPreviewPrioritized && !isTransferPrioritized && !Task.isCancelled {
                         continuation.resume()
                     } else if Task.isCancelled {
                         continuation.resume()
                     } else {
-                        deviceSlotWaiters.append((waiterID, continuation))
+                        deviceSlotWaiters.append((waiterID, clampedLimit, continuation))
                     }
                 }
             } onCancel: {
@@ -267,9 +269,10 @@ actor ThumbnailPipeline {
             wakeNextDeviceWaiterIfPossible()
             throw CancellationError()
         }
-        isDeviceSlotBusy = true
+        activeDeviceSlots += 1
+        wakeNextDeviceWaiterIfPossible()
         defer {
-            isDeviceSlotBusy = false
+            activeDeviceSlots -= 1
             wakeNextDeviceWaiterIfPossible()
         }
         return try await work()
@@ -283,9 +286,10 @@ actor ThumbnailPipeline {
     }
 
     private func wakeNextDeviceWaiterIfPossible() {
-        guard !isDeviceSlotBusy, !isPreviewPrioritized, !isTransferPrioritized else { return }
-        if let latest = deviceSlotWaiters.popLast() {
-            latest.continuation.resume()
+        guard !isPreviewPrioritized, !isTransferPrioritized else { return }
+        if let idx = deviceSlotWaiters.lastIndex(where: { activeDeviceSlots < $0.maxSlots }) {
+            let waiter = deviceSlotWaiters.remove(at: idx)
+            waiter.continuation.resume()
         }
     }
 

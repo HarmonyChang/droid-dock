@@ -3,6 +3,7 @@ import Foundation
 
 /// 内存假设备文件提供方，用于隔离真实 USB 设备运行单元测试。
 actor FakeFileProvider: FileProvider {
+    nonisolated let supportsConcurrentThumbnails: Bool
     var storagesList: [StorageInfo]
     var directories: [UInt32: [String: [RemoteNode]]]
     var thumbnails: [String: Data]
@@ -10,11 +11,15 @@ actor FakeFileProvider: FileProvider {
     var nextError: Error?
     var transientFailureQueue: [Error] = []
     var downloadChunkDelayNanoseconds: UInt64 = 0
+    var thumbnailDelayNanoseconds: UInt64 = 0
+    var activeThumbnailCalls = 0
+    var maxObservedConcurrentThumbnails = 0
     var stubbedDeviceStatus: DeviceStatusInfo?
     private var nextHandleID: UInt32 = 9000
     private(set) var recordedOperations: [String] = []
 
     init(
+        supportsConcurrentThumbnails: Bool = false,
         storages: [StorageInfo] = [StorageInfo(id: 65537, name: "内部共享存储空间", totalBytes: 128_000_000_000, freeBytes: 64_000_000_000)],
         directories: [UInt32: [String: [RemoteNode]]] = [:],
         thumbnails: [String: Data] = [:],
@@ -22,6 +27,7 @@ actor FakeFileProvider: FileProvider {
         nextError: Error? = nil,
         stubbedDeviceStatus: DeviceStatusInfo? = nil
     ) {
+        self.supportsConcurrentThumbnails = supportsConcurrentThumbnails
         self.storagesList = storages
         self.directories = directories
         self.thumbnails = thumbnails
@@ -94,8 +100,18 @@ actor FakeFileProvider: FileProvider {
         return Array(media.prefix(limit))
     }
 
+    func setThumbnailDelay(nanoseconds: UInt64) {
+        thumbnailDelayNanoseconds = nanoseconds
+    }
+
     func thumbnail(for node: RemoteNode) async throws -> Data? {
         recordedOperations.append("thumbnail:\(node.id)")
+        activeThumbnailCalls += 1
+        maxObservedConcurrentThumbnails = max(maxObservedConcurrentThumbnails, activeThumbnailCalls)
+        defer { activeThumbnailCalls -= 1 }
+        if thumbnailDelayNanoseconds > 0 {
+            try await Task.sleep(nanoseconds: thumbnailDelayNanoseconds)
+        }
         if let nextError {
             throw nextError
         }
