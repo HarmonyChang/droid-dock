@@ -6,7 +6,7 @@
 
 ![Platform](https://img.shields.io/badge/macOS-14.0%2B%20(Apple%20Silicon)-1D2228?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-6.0-355C7D?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v0.3.0-2B7A58?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v0.4.0-2B7A58?style=flat-square)
 ![Dependencies](https://img.shields.io/badge/Dependencies-Zero%20Third--Party-4A6B53?style=flat-square)
 
 **简体中文** | [English](./README_EN.md)
@@ -36,10 +36,10 @@ DroidDock 是一款专为 Apple Silicon Mac 设计的原生 Android 设备管理
 ### 3. 媒体相册网格、视频封面与高清 EXIF 查看器
 - **流畅相册索引与网格视图**：内置 SQLite3（系统原生 C API，无 ORM 依赖）增量媒体索引，按日期/分类呈现全部照片、视频与截屏。
 - **LIFO 可见优先与并发缩略图**：设备端缩略图加载采用 LIFO 策略，滑停后当前视口图片最先出图；连接极简 Android 伴生 App 时可并发开启 **6 路** 缩略图拉取，原生 `GetThumb` 缺失时自动通过 `GetPartialObject` 读取文件前 `128 KB` 提取内嵌 EXIF 缩略图，并为远程 MP4/MOV/M4V/3GP 视频按需局部提取首帧封面（网格与列表视图均显示预览图）。
-- **高清大图预览与 EXIF 浮窗**：双击照片自动抢占设备通道加载原图并在后台完成高分辨率预解码（已处理 EXIF 方向矫正），支持 `←` / `→` 切换相邻照片、250 ms 静默预取、Quick Look（空格键）以及右上角半透明 EXIF 拍摄参数浮窗（尺寸、相机/镜头、光圈快门 ISO、时间、色彩配置、GPS 与路径）。
+- **高清大图渐进加载、相邻预取与 EXIF 浮窗**：双击照片自动抢占设备通道，无线连接下先秒出高清快览图再在后台无感替换为全尺寸预解码原图（已处理 EXIF 方向矫正），支持 `←` / `→` 切换相邻照片、双侧 250 ms 静默预取、Quick Look（空格键）以及右上角半透明 EXIF 拍摄参数浮窗（尺寸、相机/镜头、光圈快门 ISO、时间、色彩配置、GPS 与路径）。
 
 ### 4. 同局域网无线连接三模式
-- **极简 Android 伴生 App（`AndroidCompanion`，推荐 · 全盘与并发相册）**：内置约 3.0 MB 的纯原生 Kotlin + Jetpack Compose 伴生端（适配 Android 10--15，零 GMS 依赖、无需开启开发者选项）。直接在 Mac 无线弹窗内扫码通过局域网高速安装并完成一次性配对授权；日常只需下拉控制中心点亮「DroidDock」快捷磁贴或打开开关，即可通过 Bonjour（`_droiddock._tcp.`）自动重连（支持手动 IP:Port 兜底与可信设备管理），解锁完整相册、6 路并发出图与全盘文件高速双向互传。
+- **极简 Android 伴生 App（`AndroidCompanion`，推荐 · 全盘与并发相册）**：内置约 3.2 MB 的纯原生 Kotlin + Jetpack Compose 伴生端（适配 Android 10--15，零 GMS 依赖、无需开启开发者选项）。直接在 Mac 无线弹窗内扫码通过局域网高速安装并完成一次性配对授权；日常只需下拉控制中心点亮「DroidDock」快捷磁贴或打开开关，即可通过 Bonjour（`_droiddock._tcp.`）自动重连（支持手动 IP:Port 兜底、断线快速自愈、后台保活指引、可信设备管理以及应用内自检与 Mac 局域网一键直推覆盖升级），解锁完整相册、6 路并发出图与全盘文件高速双向互传。
 - **扫码网页快传（零手机 App 依赖）**：内置轻量级 HTTP 服务器 `QuickDropWebServer`，支持同一 Wi-Fi 下手机系统相机扫码即刻互传单文件、多图与完整文件夹（目录自动 ZIP 打包流式下载），且不影响手机正常接入互联网。
 - **无线调试全盘管理（ADB）**：通过原生 `Network.framework`（Bonjour / mDNS `_adb-tls-pairing._tcp.` 与 `_adb-tls-connect._tcp.`）自动发现并支持二维码/配对码一键配对及同 Wi-Fi 静默重连；未内置环境时支持在引导弹窗一键获取 Google 官方 Android `platform-tools`。
 

@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.File
@@ -29,17 +30,27 @@ class CompanionHttpServer(
     private val provider: CompanionDataProvider,
     private val preferredPort: Int = DEFAULT_PORT,
     private val onMacAuthenticated: ((macName: String) -> Unit)? = null,
+    private val onAcceptLoopStopped: ((Throwable?) -> Unit)? = null,
+    private val serverSocketFactory: ((Int) -> ServerSocket)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var stopping = false
     @Volatile
     private var serverSocket: ServerSocket? = null
     @Volatile
     var listeningPort: Int = 0
         private set
 
+    val isAccepting: Boolean
+        get() = !stopping && serverSocket?.isClosed == false
+
     fun start(): Int {
-        if (serverSocket != null) return listeningPort
-        val socket = runCatching {
+        if (serverSocket != null && !stopping && serverSocket?.isClosed == false) {
+            return listeningPort
+        }
+        stopping = false
+        val socket = serverSocketFactory?.invoke(preferredPort) ?: runCatching {
             ServerSocket(preferredPort, 64, InetAddress.getByName("0.0.0.0")).apply {
                 reuseAddress = true
             }
@@ -52,16 +63,34 @@ class CompanionHttpServer(
         listeningPort = socket.localPort
 
         scope.launch {
-            while (!socket.isClosed) {
-                val client = try {
-                    socket.accept()
-                } catch (_: SocketException) {
-                    break
-                } catch (_: Throwable) {
-                    continue
+            var unexpectedError: Throwable? = null
+            try {
+                while (!stopping && !socket.isClosed) {
+                    val client = try {
+                        socket.accept()
+                    } catch (ex: SocketException) {
+                        if (!stopping && !socket.isClosed) {
+                            unexpectedError = ex
+                        }
+                        break
+                    } catch (ex: Throwable) {
+                        if (stopping || socket.isClosed) {
+                            break
+                        }
+                        continue
+                    }
+                    launch {
+                        handleConnection(client)
+                    }
                 }
-                launch {
-                    handleConnection(client)
+            } finally {
+                if (!stopping) {
+                    if (serverSocket === socket) {
+                        serverSocket = null
+                        listeningPort = 0
+                    }
+                    runCatching { socket.close() }
+                    onAcceptLoopStopped?.invoke(unexpectedError)
                 }
             }
         }
@@ -69,6 +98,7 @@ class CompanionHttpServer(
     }
 
     fun stop() {
+        stopping = true
         runCatching { serverSocket?.close() }
         serverSocket = null
         listeningPort = 0
@@ -76,62 +106,64 @@ class CompanionHttpServer(
     }
 
     private fun handleConnection(socket: Socket) {
-        socket.use { conn ->
-            conn.soTimeout = 60_000
-            conn.tcpNoDelay = true
-            val input = BufferedInputStream(conn.getInputStream(), 64 * 1024)
-            val output = conn.getOutputStream()
+        runCatching {
+            socket.use { conn ->
+                conn.soTimeout = 60_000
+                conn.tcpNoDelay = true
+                val input = BufferedInputStream(conn.getInputStream(), 64 * 1024)
+                val output = BufferedOutputStream(conn.getOutputStream(), 256 * 1024)
 
-            val requestLine = readAsciiLine(input) ?: return
-            val parts = requestLine.split(' ')
-            if (parts.size < 2) {
-                writeJson(output, 400, JSONObject().put("error", "bad_request"))
-                return
-            }
-            val method = parts[0].uppercase()
-            val rawTarget = parts[1]
-
-            val headers = LinkedHashMap<String, String>()
-            while (true) {
-                val line = readAsciiLine(input) ?: break
-                if (line.isEmpty()) break
-                val colon = line.indexOf(':')
-                if (colon > 0) {
-                    val key = line.substring(0, colon).trim().lowercase()
-                    val value = line.substring(colon + 1).trim()
-                    headers[key] = value
+                val requestLine = readAsciiLine(input) ?: return
+                val parts = requestLine.split(' ')
+                if (parts.size < 2) {
+                    writeJson(output, 400, JSONObject().put("error", "bad_request"))
+                    return
                 }
-            }
+                val method = parts[0].uppercase()
+                val rawTarget = parts[1]
 
-            if (method == "GET" && rawTarget == "/health") {
-                writeJson(output, 200, JSONObject().put("ok", true))
-                return
-            }
+                val headers = LinkedHashMap<String, String>()
+                while (true) {
+                    val line = readAsciiLine(input) ?: break
+                    if (line.isEmpty()) break
+                    val colon = line.indexOf(':')
+                    if (colon > 0) {
+                        val key = line.substring(0, colon).trim().lowercase()
+                        val value = line.substring(colon + 1).trim()
+                        headers[key] = value
+                    }
+                }
 
-            // 所有 `/v1/*` 业务接口强制 Bearer Token 鉴权
-            val authHeader = headers["authorization"].orEmpty()
-            val bearer = if (authHeader.startsWith("Bearer ", ignoreCase = true)) {
-                authHeader.substring(7).trim()
-            } else {
-                ""
-            }
-            val trustedMac = trustStore.verifyToken(bearer)
-            if (trustedMac == null) {
-                writeJson(output, 401, JSONObject().put("error", "unauthorized"))
-                return
-            }
-            onMacAuthenticated?.invoke(trustedMac.macName)
+                if (method == "GET" && rawTarget == "/health") {
+                    writeJson(output, 200, JSONObject().put("ok", true))
+                    return
+                }
 
-            val qIdx = rawTarget.indexOf('?')
-            val path = PathSandbox.percentDecode(if (qIdx >= 0) rawTarget.substring(0, qIdx) else rawTarget)
-            val query = if (qIdx >= 0) PathSandbox.parseQueryParams(rawTarget.substring(qIdx + 1)) else emptyMap()
+                // 所有 `/v1/*` 业务接口强制 Bearer Token 鉴权
+                val authHeader = headers["authorization"].orEmpty()
+                val bearer = if (authHeader.startsWith("Bearer ", ignoreCase = true)) {
+                    authHeader.substring(7).trim()
+                } else {
+                    ""
+                }
+                val trustedMac = trustStore.verifyToken(bearer)
+                if (trustedMac == null) {
+                    writeJson(output, 401, JSONObject().put("error", "unauthorized"))
+                    return
+                }
+                onMacAuthenticated?.invoke(trustedMac.macName)
 
-            try {
-                dispatchAuthorized(method, path, query, headers, input, output)
-            } catch (ex: CompanionApiException) {
-                writeJson(output, ex.statusCode, JSONObject().put("error", ex.message))
-            } catch (ex: Throwable) {
-                writeJson(output, 500, JSONObject().put("error", ex.message ?: "internal_error"))
+                val qIdx = rawTarget.indexOf('?')
+                val path = PathSandbox.percentDecode(if (qIdx >= 0) rawTarget.substring(0, qIdx) else rawTarget)
+                val query = if (qIdx >= 0) PathSandbox.parseQueryParams(rawTarget.substring(qIdx + 1)) else emptyMap()
+
+                try {
+                    dispatchAuthorized(method, path, query, headers, input, output)
+                } catch (ex: CompanionApiException) {
+                    writeJson(output, ex.statusCode, JSONObject().put("error", ex.message))
+                } catch (ex: Throwable) {
+                    writeJson(output, 500, JSONObject().put("error", ex.message ?: "internal_error"))
+                }
             }
         }
     }
@@ -177,7 +209,7 @@ class CompanionHttpServer(
             method == "GET" && path == "/v1/thumb" -> {
                 val mediaId = query["mediaId"]
                 val nodePath = query["path"]
-                val sizePx = (query["size"]?.toIntOrNull() ?: 320).coerceIn(64, 512)
+                val sizePx = (query["size"]?.toIntOrNull() ?: 320).coerceIn(64, 2048)
                 val bytes = provider.thumbnail(mediaId, nodePath, sizePx)
                 if (bytes == null || bytes.isEmpty()) {
                     writeJson(output, 404, JSONObject().put("error", "thumbnail_unavailable"))
@@ -224,6 +256,20 @@ class CompanionHttpServer(
                 val name = json.optString("name", "")
                 val createdPath = provider.makeDirectory(storageId, dir, name)
                 writeJson(output, 201, JSONObject().put("ok", true).put("path", createdPath))
+            }
+
+            method == "PUT" && path == "/v1/companion-update" -> {
+                val contentLength = headers["content-length"]?.toLongOrNull()
+                    ?: throw CompanionApiException(411, "length_required")
+                if (contentLength <= 0L || contentLength > MAX_COMPANION_UPDATE_BYTES) {
+                    throw CompanionApiException(400, "invalid_content_length")
+                }
+                sendContinueIfExpected(headers, output)
+                val versionName = headers["x-apk-version-name"].orEmpty().trim()
+                val versionCode = headers["x-apk-version-code"]?.trim()?.toIntOrNull() ?: 0
+                val expectedSha = headers["x-apk-sha256"]?.trim()?.takeIf { it.isNotEmpty() }
+                val staged = provider.receiveCompanionUpdate(versionName, versionCode, expectedSha, contentLength, input)
+                writeJson(output, 200, staged.toJson())
             }
 
             method == "DELETE" && path == "/v1/file" -> {
@@ -290,7 +336,7 @@ class CompanionHttpServer(
 
     private fun streamRange(raf: RandomAccessFile, start: Long, length: Long, output: OutputStream) {
         raf.seek(start)
-        val buffer = ByteArray(64 * 1024)
+        val buffer = ByteArray(256 * 1024)
         var remaining = length
         while (remaining > 0L) {
             val toRead = minOf(buffer.size.toLong(), remaining).toInt()
@@ -377,5 +423,6 @@ class CompanionHttpServer(
 
     companion object {
         const val DEFAULT_PORT = 18492
+        const val MAX_COMPANION_UPDATE_BYTES = 134_217_728L
     }
 }

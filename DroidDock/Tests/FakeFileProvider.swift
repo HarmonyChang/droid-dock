@@ -7,6 +7,7 @@ actor FakeFileProvider: FileProvider {
     var storagesList: [StorageInfo]
     var directories: [UInt32: [String: [RemoteNode]]]
     var thumbnails: [String: Data]
+    var previewImages: [String: Data]
     var filePayloads: [String: Data]
     var nextError: Error?
     var transientFailureQueue: [Error] = []
@@ -23,6 +24,7 @@ actor FakeFileProvider: FileProvider {
         storages: [StorageInfo] = [StorageInfo(id: 65537, name: "内部共享存储空间", totalBytes: 128_000_000_000, freeBytes: 64_000_000_000)],
         directories: [UInt32: [String: [RemoteNode]]] = [:],
         thumbnails: [String: Data] = [:],
+        previewImages: [String: Data] = [:],
         filePayloads: [String: Data] = [:],
         nextError: Error? = nil,
         stubbedDeviceStatus: DeviceStatusInfo? = nil
@@ -31,6 +33,7 @@ actor FakeFileProvider: FileProvider {
         self.storagesList = storages
         self.directories = directories
         self.thumbnails = thumbnails
+        self.previewImages = previewImages
         self.filePayloads = filePayloads
         self.nextError = nextError
         self.stubbedDeviceStatus = stubbedDeviceStatus
@@ -116,6 +119,14 @@ actor FakeFileProvider: FileProvider {
             throw nextError
         }
         return thumbnails[node.id]
+    }
+
+    func previewImage(for node: RemoteNode, maxPixelSize: Int) async throws -> Data? {
+        recordedOperations.append("preview:\(node.id):\(maxPixelSize)")
+        if let nextError {
+            throw nextError
+        }
+        return previewImages[node.id]
     }
 
     func download(_ node: RemoteNode, to url: URL, progress: @Sendable (UInt64) -> Void) async throws {

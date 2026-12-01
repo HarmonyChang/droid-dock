@@ -2,6 +2,21 @@
 
 本文件记录 DroidDock 的正式发布版本与主要功能变更，与应用内「版本记录与自动升级」页面保持同步。
 
+## [0.4.0] - 2026-12-01
+
+### 新增功能
+- **Android 伴生端双通道自动更新**：[CompanionUpdateManager](AndroidCompanion/app/src/main/java/com/droiddock/companion/update/CompanionUpdateManager.kt) 支持手机端直接检查 GitHub Releases 下载与 SHA-256 校验，并通过 `FileProvider` 拉起系统安装器完成应用内覆盖升级；同时支持同局域网 Mac 通过 `PUT /v1/companion-update`（含 `Expect: 100-continue`）一键推送内置新版 APK 到手机触发安装，[package-app.sh](scripts/package-app.sh) 自动生成 `companion-apk-meta.json` 与 `.sha256` 校验文件。
+- **无线大图渐进加载与相邻预取**：无线打开高清照片时优先呈现高清晰快览图并在后台无感切换全尺寸原图，同步对前后相邻照片进行静默预取，大幅缩短查看大图等待时间。
+
+### 优化与重设计
+- **Android 伴生端首页 UI 重设计**：重构 [MainActivity](AndroidCompanion/app/src/main/java/com/droiddock/companion/ui/MainActivity.kt) 视觉层级，消除顶部更新徽章折行问题，整合主服务状态卡与局域网地址条，并在底部新增独立「应用与设置」卡片承载「检查更新」与「系统后台与耗电设置」快捷入口。
+- **ColorOS / 系统后台保活精准检测与无线自愈**：新增 [BackgroundKeepalivePolicy](AndroidCompanion/app/src/main/java/com/droiddock/companion/ui/BackgroundKeepalivePolicy.kt) 联合判断 `isBackgroundRestricted`、电池优化白名单与持久化「我已开启」状态，解决开启「允许完全后台行为」后仍重复提示的问题；[CompanionHttpServer](AndroidCompanion/app/src/main/java/com/droiddock/companion/server/CompanionHttpServer.kt) 与 [CompanionForegroundService](AndroidCompanion/app/src/main/java/com/droiddock/companion/service/CompanionForegroundService.kt) 增加监听中断自恢复与 API 35 `onTimeout` 清理，Mac 侧 [CompanionClient](DroidDock/Device/Companion/CompanionClient.swift) 与 [CompanionProvider](DroidDock/Device/Companion/CompanionProvider.swift) 增加 `Connection: close` 短连接重试、`needsReprobe` 队列与快速自动重连。
+
+### 问题修复
+- **修复 Mac Release 版高并发加载缩略图闪退（`SIGABRT`）**：将 [ThumbnailPipeline](DroidDock/Services/ThumbnailPipeline.swift) 中的设备并发槽位调度抽离为受 `NSLock` 保护的独立 `DeviceSlotGate`（精确单次恢复与同步取消），彻底解决 Swift 6.4.2 在 Release（`-O`）构建下遗漏 `_swift_task_switch` 引发的并发隔离崩溃。
+- **修复 Android 13--15 伴生端仅授「所有文件访问」后相册为空**：在 [AndroidStorageProvider](AndroidCompanion/app/src/main/java/com/droiddock/companion/server/AndroidStorageProvider.kt) 新增细分媒体权限识别、`DCIM` / `Pictures` / `Movies` 等目录优先序文件系统直扫与 `BitmapFactory` `inSampleSize` 缩略图兜底，确保 `MANAGE_EXTERNAL_STORAGE` 授权即可稳定出图。
+- **完善先连后授自动解锁刷新与切后台恢复**：伴生端无权限时通过空 `storages` 上报等待授权态，Mac 侧按 Wi-Fi 传输展示「待授权」专属提示并在 `700 ms` 轮询检测到授权后自动解锁刷新相册；切出其他应用或触发锁屏重连后自动恢复当前浏览器与设备连接。
+
 ## [0.3.0] - 2026-11-30
 
 ### 新增功能

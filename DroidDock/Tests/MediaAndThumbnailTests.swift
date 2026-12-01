@@ -409,6 +409,198 @@ final class MediaAndThumbnailTests: XCTestCase {
         XCTAssertFalse(ops.contains { $0.hasPrefix("download:") })
     }
 
+    func testThumbnailPipelineHighConcurrencyQueueingAndCancellation() async throws {
+        let storageID: UInt32 = 65537
+        let pngData = try XCTUnwrap(makeTestPNGData(width: 64, height: 64, color: .systemBlue))
+        let baseDate = Date(timeIntervalSince1970: 1_760_300_000)
+
+        var nodes: [RemoteNode] = []
+        var thumbMap: [String: Data] = [:]
+        for idx in 0..<31 {
+            let node = RemoteNode(
+                id: "\(storageID):\(1000 + idx)",
+                storageID: storageID,
+                path: "/DCIM/Camera/IMG_BURST_\(idx).png",
+                name: "IMG_BURST_\(idx).png",
+                isDirectory: false,
+                size: UInt64(pngData.count),
+                modified: baseDate.addingTimeInterval(TimeInterval(idx)),
+                kind: .photo
+            )
+            nodes.append(node)
+            thumbMap[node.id] = pngData
+        }
+
+        let provider = FakeFileProvider(
+            supportsConcurrentThumbnails: true,
+            directories: [storageID: ["/DCIM/Camera": nodes]],
+            thumbnails: thumbMap
+        )
+        await provider.setThumbnailDelay(nanoseconds: 15_000_000)
+        let session = DeviceSession(provider: provider)
+        let cacheDir = tempRoot.appendingPathComponent("HighConcurrencyCache", isDirectory: true)
+        let pipeline = ThumbnailPipeline(cacheDirectory: cacheDir, maxDiskBytes: 8 * 1024 * 1024)
+
+        let burstNodes = Array(nodes.prefix(30))
+        let tasks = burstNodes.map { node in
+            Task {
+                try await pipeline.thumbnail(for: node, deviceID: "wifi-concurrent", session: session)
+            }
+        }
+
+        try await Task.sleep(nanoseconds: 20_000_000)
+        for idx in 20..<30 {
+            tasks[idx].cancel()
+        }
+
+        for idx in 0..<20 {
+            let data = try await tasks[idx].value
+            XCTAssertNotNil(data, "uncancelled thumbnail task \(idx) should succeed")
+        }
+        for idx in 20..<30 {
+            _ = try? await tasks[idx].value
+        }
+
+        let maxObserved = await provider.maxObservedConcurrentThumbnails
+        XCTAssertGreaterThanOrEqual(maxObserved, 2)
+        XCTAssertLessThanOrEqual(maxObserved, 6)
+
+        // 验证并发爆发和部分取消后无槽位泄漏或死锁
+        let sanityImage = try await pipeline.thumbnailImage(for: nodes[30], deviceID: "wifi-concurrent", session: session)
+        XCTAssertNotNil(sanityImage)
+    }
+
+    func testThumbnailPipelinePreviewPriorityPauseAndResumeWakesWaiters() async throws {
+        let storageID: UInt32 = 65537
+        let pngData = try XCTUnwrap(makeTestPNGData(width: 64, height: 64, color: .systemGreen))
+        let baseDate = Date(timeIntervalSince1970: 1_760_400_000)
+
+        var nodes: [RemoteNode] = []
+        var thumbMap: [String: Data] = [:]
+        for idx in 0..<12 {
+            let node = RemoteNode(
+                id: "\(storageID):\(2000 + idx)",
+                storageID: storageID,
+                path: "/DCIM/Camera/IMG_PRIO_\(idx).png",
+                name: "IMG_PRIO_\(idx).png",
+                isDirectory: false,
+                size: UInt64(pngData.count),
+                modified: baseDate.addingTimeInterval(TimeInterval(idx)),
+                kind: .photo
+            )
+            nodes.append(node)
+            thumbMap[node.id] = pngData
+        }
+
+        let provider = FakeFileProvider(
+            supportsConcurrentThumbnails: true,
+            directories: [storageID: ["/DCIM/Camera": nodes]],
+            thumbnails: thumbMap
+        )
+        await provider.setThumbnailDelay(nanoseconds: 10_000_000)
+        let session = DeviceSession(provider: provider)
+        let cacheDir = tempRoot.appendingPathComponent("PriorityResumeCache", isDirectory: true)
+        let pipeline = ThumbnailPipeline(cacheDirectory: cacheDir, maxDiskBytes: 8 * 1024 * 1024)
+
+        await pipeline.setPreviewPrioritized(true)
+        let tasks = nodes.map { node in
+            Task {
+                try await pipeline.thumbnail(for: node, deviceID: "wifi-priority", session: session)
+            }
+        }
+
+        try await Task.sleep(nanoseconds: 25_000_000)
+        let opsWhilePaused = await provider.recordedOperations
+        XCTAssertTrue(opsWhilePaused.isEmpty, "all device thumbnail requests should pause during preview priority")
+
+        await pipeline.setPreviewPrioritized(false)
+        for (idx, task) in tasks.enumerated() {
+            let data = try await task.value
+            XCTAssertNotNil(data, "resumed thumbnail task \(idx) should succeed")
+        }
+
+        let maxObserved = await provider.maxObservedConcurrentThumbnails
+        XCTAssertLessThanOrEqual(maxObserved, 6)
+    }
+
+    func testProgressivePhotoPreviewUsesQuickPreviewAndPrefetchesBothNeighbors() async throws {
+        let storageID: UInt32 = 65537
+        let devKey = "progressive-\(UUID().uuidString)"
+        let dbURL = tempRoot.appendingPathComponent("progressive_index.sqlite3")
+        let cacheDir = tempRoot.appendingPathComponent("ProgressiveThumbs", isDirectory: true)
+        let store = MediaIndexStore(databaseURL: dbURL)
+        let pipeline = ThumbnailPipeline(cacheDirectory: cacheDir, maxDiskBytes: 8 * 1024 * 1024)
+
+        let baseJPEG = try XCTUnwrap(makeTestEXIFJPEGData(width: 1600, height: 1200))
+        // 填充至 > 512 KB 以触发 Wi-Fi 两段渐进预览（快速 1920 px + 原图）
+        var largeJPEG = baseJPEG
+        if largeJPEG.count < 560_000 {
+            largeJPEG.append(Data(repeating: 0x00, count: 560_000 - largeJPEG.count))
+        }
+        let quickPreviewJPEG = try XCTUnwrap(makeTestPNGData(width: 640, height: 480, color: .systemOrange))
+
+        let baseDate = Date(timeIntervalSince1970: 1_760_500_000)
+        let nodes: [RemoteNode] = (0..<3).map { idx in
+            RemoteNode(
+                id: "\(storageID):\(3000 + idx)",
+                storageID: storageID,
+                path: "/DCIM/Camera/IMG_PROG_\(idx).jpg",
+                name: "IMG_PROG_\(idx).jpg",
+                isDirectory: false,
+                size: UInt64(largeJPEG.count),
+                modified: baseDate.addingTimeInterval(TimeInterval(10 - idx)),
+                kind: .photo
+            )
+        }
+
+        let previewMap = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, quickPreviewJPEG) })
+        let payloadMap = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, largeJPEG) })
+        let provider = FakeFileProvider(
+            supportsConcurrentThumbnails: true,
+            directories: [storageID: ["/DCIM/Camera": nodes]],
+            previewImages: previewMap,
+            filePayloads: payloadMap
+        )
+        await provider.setDownloadDelay(nanoseconds: 15_000_000)
+
+        let session = DeviceSession(provider: provider)
+        let browser = BrowserModel(mediaIndexStore: store, thumbnailPipeline: pipeline)
+        await browser.attachSession(session, deviceID: DeviceID(rawValue: devKey))
+
+        defer {
+            browser.closePreview()
+            if let cachesRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+                let previewDir = cachesRoot
+                    .appendingPathComponent("com.droiddock.app", isDirectory: true)
+                    .appendingPathComponent("PreviewCache", isDirectory: true)
+                let entries = (try? FileManager.default.contentsOfDirectory(at: previewDir, includingPropertiesForKeys: nil)) ?? []
+                for entry in entries where entry.lastPathComponent.hasPrefix(devKey) {
+                    try? FileManager.default.removeItem(at: entry)
+                }
+            }
+        }
+
+        await browser.openPreview(for: nodes[1])
+        XCTAssertNotNil(browser.previewFullImage)
+        XCTAssertEqual(browser.previewMetadata?.isOriginalLoaded, true)
+
+        let opsAfterOpen = await provider.recordedOperations
+        XCTAssertTrue(opsAfterOpen.contains("preview:\(nodes[1].id):1920"))
+
+        // 验证打开中间照片后双向预取后一张（nodes[2]）与前一张（nodes[0]）
+        let deadline = Date().addingTimeInterval(2.5)
+        while Date() < deadline {
+            let ops = await provider.recordedOperations
+            if ops.contains("download:\(nodes[2].id)") && ops.contains("download:\(nodes[0].id)") {
+                break
+            }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let finalOps = await provider.recordedOperations
+        XCTAssertTrue(finalOps.contains("download:\(nodes[2].id)"))
+        XCTAssertTrue(finalOps.contains("download:\(nodes[0].id)"))
+    }
+
     private func makeTestMP4Data(width: Int, height: Int) async throws -> Data {
         let outURL = tempRoot.appendingPathComponent("sample-\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: outURL) }

@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.media.MediaScannerConnection
 import android.media.ThumbnailUtils
 import android.net.ConnectivityManager
@@ -21,7 +24,9 @@ import android.provider.Settings
 import android.telephony.TelephonyManager
 import android.util.Size
 import androidx.core.content.ContextCompat
+import com.droiddock.companion.BuildConfig
 import com.droiddock.companion.data.TrustStore
+import com.droiddock.companion.update.CompanionUpdateManager
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -45,16 +50,21 @@ class AndroidStorageProvider(
 
     override fun info(): CompanionDeviceInfoDto {
         val root = storageRoot
-        val storageDto = runCatching {
-            val stat = StatFs(root.path)
-            CompanionStorageDto(
-                id = 1L,
-                name = "内部共享存储空间",
-                totalBytes = stat.totalBytes,
-                freeBytes = stat.availableBytes,
-            )
-        }.getOrElse {
-            CompanionStorageDto(id = 1L, name = "内部共享存储空间", totalBytes = 0L, freeBytes = 0L)
+        val storagesList = if (hasAnyMediaPermission(context)) {
+            val storageDto = runCatching {
+                val stat = StatFs(root.path)
+                CompanionStorageDto(
+                    id = 1L,
+                    name = "内部共享存储空间",
+                    totalBytes = stat.totalBytes,
+                    freeBytes = stat.availableBytes,
+                )
+            }.getOrElse {
+                CompanionStorageDto(id = 1L, name = "内部共享存储空间", totalBytes = 0L, freeBytes = 0L)
+            }
+            listOf(storageDto)
+        } else {
+            emptyList()
         }
 
         val friendly = friendlyDeviceName()
@@ -66,8 +76,28 @@ class AndroidStorageProvider(
             model = Build.MODEL.orEmpty().ifEmpty { "Android" },
             androidVersion = Build.VERSION.RELEASE.orEmpty().ifEmpty { "Android" },
             hasAllFilesAccess = hasAllFilesPermission(context),
-            storages = listOf(storageDto),
+            storages = storagesList,
             status = collectDeviceStatus(),
+            appVersionName = BuildConfig.VERSION_NAME,
+            appVersionCode = BuildConfig.VERSION_CODE,
+            supportsCompanionUpdate = true,
+        )
+    }
+
+    override fun receiveCompanionUpdate(
+        versionName: String,
+        versionCode: Int,
+        expectedSha256: String?,
+        contentLength: Long,
+        input: InputStream,
+    ): CompanionUpdateStageResult {
+        return CompanionUpdateManager.stageLanUpdateFromStream(
+            context = context,
+            versionName = versionName,
+            versionCode = versionCode,
+            expectedSha256 = expectedSha256,
+            contentLength = contentLength,
+            input = input,
         )
     }
 
@@ -120,26 +150,43 @@ class AndroidStorageProvider(
 
     override fun listMedia(storageId: Long, limit: Int): List<CompanionNodeDto> {
         if (storageId != 1L) throw CompanionApiException(404, "storage_not_found")
-        if (!hasAnyMediaPermission(context)) {
+        val hasAllFiles = hasAllFilesPermission(context)
+        val hasImg = hasImageMediaPermission(context)
+        val hasVid = hasVideoMediaPermission(context)
+        if (!hasAllFiles && !hasImg && !hasVid) {
             return emptyList()
+        }
+
+        // Android 13+ 仅授予「所有文件访问权限」而未授予 READ_MEDIA_* 时，MediaStore 查询可能为空；
+        // 此时直接遍历共享存储文件系统聚合媒体，避免再多一步冗余权限弹窗。
+        if (hasAllFiles && (!hasImg || !hasVid)) {
+            return scanMediaFromFilesystem(storageRoot, storageId, limit)
         }
 
         val rootCanonical = runCatching { storageRoot.canonicalPath }.getOrDefault(storageRoot.path)
         val combined = ArrayList<CompanionNodeDto>(minOf(limit, 1024))
-        queryMediaTable(
-            isVideo = false,
-            storageId = storageId,
-            rootCanonical = rootCanonical,
-            limit = limit,
-            out = combined,
-        )
-        queryMediaTable(
-            isVideo = true,
-            storageId = storageId,
-            rootCanonical = rootCanonical,
-            limit = limit,
-            out = combined,
-        )
+        if (hasImg) {
+            queryMediaTable(
+                isVideo = false,
+                storageId = storageId,
+                rootCanonical = rootCanonical,
+                limit = limit,
+                out = combined,
+            )
+        }
+        if (hasVid) {
+            queryMediaTable(
+                isVideo = true,
+                storageId = storageId,
+                rootCanonical = rootCanonical,
+                limit = limit,
+                out = combined,
+            )
+        }
+
+        if (combined.isEmpty() && hasAllFiles) {
+            return scanMediaFromFilesystem(storageRoot, storageId, limit)
+        }
 
         combined.sortWith { lhs, rhs ->
             val lMod = lhs.modifiedMs ?: 0L
@@ -156,6 +203,17 @@ class AndroidStorageProvider(
     override fun thumbnail(mediaId: String?, path: String?, sizePx: Int): ByteArray? {
         if (!hasAnyMediaPermission(context)) return null
         val targetSize = Size(sizePx, sizePx)
+
+        // 请求高分辨率快速预览图（> 512 px）时绕开 MediaStore 小图缓存上限，直接高速采样解码并矫正 EXIF 方向
+        if (sizePx > 512 && !path.isNullOrBlank()) {
+            val (_, file) = PathSandbox.resolveInsideRoot(storageRoot, path) ?: ("" to null)
+            if (file != null && file.exists() && file.isFile && PathSandbox.inferMediaKind(file.name) == "photo") {
+                val previewBitmap = runCatching { decodeBitmapThumbnailFallback(file, sizePx) }.getOrNull()
+                if (previewBitmap != null) {
+                    return compressBitmapAndRecycle(previewBitmap, quality = 86)
+                }
+            }
+        }
 
         val resolvedMediaUri = resolveMediaUri(mediaId, path)
         if (resolvedMediaUri != null) {
@@ -174,6 +232,7 @@ class AndroidStorageProvider(
             val bitmap = runCatching {
                 when (kind) {
                     "photo" -> ThumbnailUtils.createImageThumbnail(file, targetSize, null)
+                        ?: decodeBitmapThumbnailFallback(file, sizePx)
                     "video" -> ThumbnailUtils.createVideoThumbnail(file, targetSize, null)
                     else -> null
                 }
@@ -433,7 +492,7 @@ class AndroidStorageProvider(
             }
         }
 
-        if (!path.isNullOrBlank()) {
+        if (!path.isNullOrBlank() && hasExplicitMediaReadPermission(context)) {
             val (_, file) = PathSandbox.resolveInsideRoot(storageRoot, path) ?: return null
             val kind = PathSandbox.inferMediaKind(file.name)
             val baseUri = when (kind) {
@@ -459,10 +518,85 @@ class AndroidStorageProvider(
         return null
     }
 
-    private fun compressBitmapAndRecycle(bitmap: Bitmap): ByteArray? {
+    private fun decodeBitmapThumbnailFallback(file: File, sizePx: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val rawW = bounds.outWidth
+        val rawH = bounds.outHeight
+        if (rawW <= 0 || rawH <= 0) return null
+
+        var sample = 1
+        while ((rawW / sample) > sizePx * 2 || (rawH / sample) > sizePx * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+        val maxSide = maxOf(decoded.width, decoded.height)
+        val sizedBitmap = if (maxSide > sizePx && maxSide > 0) {
+            val ratio = sizePx.toFloat() / maxSide.toFloat()
+            val dstW = (decoded.width * ratio).toInt().coerceAtLeast(1)
+            val dstH = (decoded.height * ratio).toInt().coerceAtLeast(1)
+            var scaled: Bitmap? = null
+            try {
+                scaled = Bitmap.createScaledBitmap(decoded, dstW, dstH, true)
+                scaled
+            } finally {
+                if (scaled == null || scaled !== decoded) {
+                    decoded.recycle()
+                }
+            }
+        } else {
+            decoded
+        }
+        return applyExifOrientationIfNeeded(file, sizedBitmap)
+    }
+
+    private fun applyExifOrientationIfNeeded(file: File, bitmap: Bitmap): Bitmap {
+        val orientation = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+
+        var transformed: Bitmap? = null
         return try {
-            val out = ByteArrayOutputStream(32 * 1024)
-            val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            transformed
+        } catch (_: Throwable) {
+            bitmap
+        } finally {
+            if (transformed != null && transformed !== bitmap) {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    private fun compressBitmapAndRecycle(bitmap: Bitmap, quality: Int = 82): ByteArray? {
+        return try {
+            val out = ByteArrayOutputStream(if (quality >= 85) 128 * 1024 else 32 * 1024)
+            val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
             if (ok) out.toByteArray() else null
         } finally {
             bitmap.recycle()
@@ -564,6 +698,15 @@ class AndroidStorageProvider(
         private val PRIORITY_ROOT_FOLDERS = listOf(
             "DCIM", "Pictures", "Movies", "Download", "Documents", "Music", "Recordings",
         )
+        private val PRIORITY_MEDIA_SCAN_ROOTS = listOf(
+            "DCIM", "Pictures", "Movies", "Screenshots", "Camera", "Download",
+        )
+        private val EXCLUDED_TOP_LEVEL_MEDIA_DIRS = setOf(
+            "android", "alarms", "notifications", "ringtones", "podcasts", "audiobooks", "lost.dir",
+        )
+        private const val MAX_SCAN_DEPTH = 6
+        private const val MAX_SCAN_ENTRIES = 60_000
+        private const val MAX_COLLECTED_MEDIA = 30_000
 
         fun hasAllFilesPermission(context: Context): Boolean {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -578,6 +721,144 @@ class AndroidStorageProvider(
                         Manifest.permission.WRITE_EXTERNAL_STORAGE,
                     ) == PackageManager.PERMISSION_GRANTED
             }
+        }
+
+        fun hasImageMediaPermission(context: Context): Boolean {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+
+        fun hasVideoMediaPermission(context: Context): Boolean {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+
+        fun hasExplicitMediaReadPermission(context: Context): Boolean {
+            return hasImageMediaPermission(context) || hasVideoMediaPermission(context)
+        }
+
+        fun hasAnyMediaPermission(context: Context): Boolean {
+            return hasAllFilesPermission(context) || hasExplicitMediaReadPermission(context)
+        }
+
+        internal fun scanMediaFromFilesystem(
+            rootDir: File,
+            storageId: Long,
+            limit: Int,
+        ): List<CompanionNodeDto> {
+            val rootCanonical = runCatching { rootDir.canonicalFile }.getOrNull() ?: return emptyList()
+            val rootPath = rootCanonical.path
+            if (!rootCanonical.exists() || !rootCanonical.isDirectory) return emptyList()
+
+            val collected = ArrayList<CompanionNodeDto>(minOf(limit.coerceAtLeast(16), 1024))
+            val visitedDirs = HashSet<String>()
+            var visitedEntries = 0
+
+            fun scanDir(dir: File, depth: Int) {
+                if (depth > MAX_SCAN_DEPTH || visitedEntries >= MAX_SCAN_ENTRIES || collected.size >= MAX_COLLECTED_MEDIA) {
+                    return
+                }
+                val canonicalDir = runCatching { dir.canonicalFile }.getOrNull() ?: return
+                val canonicalPath = canonicalDir.path
+                val inside = canonicalPath == rootPath || canonicalPath.startsWith(rootPath + File.separator)
+                if (!inside || !visitedDirs.add(canonicalPath)) return
+
+                val rawChildren = canonicalDir.listFiles() ?: return
+                if (depth > 0 && rawChildren.any { it.isFile && it.name.equals(".nomedia", ignoreCase = true) }) {
+                    return
+                }
+
+                val childFiles = ArrayList<File>()
+                val childDirs = ArrayList<File>()
+                for (child in rawChildren) {
+                    visitedEntries += 1
+                    val name = child.name
+                    if (name.isEmpty() || name.startsWith(".") || name.contains(".droiddock-part")) {
+                        continue
+                    }
+                    if (child.isDirectory) {
+                        if (depth == 0 && EXCLUDED_TOP_LEVEL_MEDIA_DIRS.contains(name.lowercase())) {
+                            continue
+                        }
+                        childDirs.add(child)
+                    } else if (child.isFile) {
+                        childFiles.add(child)
+                    }
+                }
+
+                for (file in childFiles) {
+                    if (collected.size >= MAX_COLLECTED_MEDIA) break
+                    val kind = PathSandbox.inferMediaKind(file.name)
+                    if (kind != "photo" && kind != "video") continue
+                    val size = file.length()
+                    if (size <= 0L) continue
+                    val fileCanonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+                    if (!fileCanonical.startsWith(rootPath + File.separator)) continue
+                    val posixPath = PathSandbox.normalizePosixPath(fileCanonical.substring(rootPath.length))
+                        ?: continue
+                    collected.add(
+                        CompanionNodeDto(
+                            id = "$storageId:$posixPath",
+                            mediaId = null,
+                            storageId = storageId,
+                            path = posixPath,
+                            name = file.name,
+                            isDirectory = false,
+                            size = size,
+                            modifiedMs = file.lastModified().takeIf { it > 0L },
+                            kind = kind,
+                        ),
+                    )
+                }
+
+                val orderedDirs = if (depth == 0) {
+                    childDirs.sortedWith { a, b ->
+                        val pa = PRIORITY_MEDIA_SCAN_ROOTS.indexOfFirst { it.equals(a.name, ignoreCase = true) }
+                            .let { if (it >= 0) it else Int.MAX_VALUE }
+                        val pb = PRIORITY_MEDIA_SCAN_ROOTS.indexOfFirst { it.equals(b.name, ignoreCase = true) }
+                            .let { if (it >= 0) it else Int.MAX_VALUE }
+                        if (pa != pb) pa.compareTo(pb) else a.name.compareTo(b.name, ignoreCase = true)
+                    }
+                } else {
+                    childDirs.sortedBy { it.name.lowercase() }
+                }
+
+                for (sub in orderedDirs) {
+                    if (visitedEntries >= MAX_SCAN_ENTRIES || collected.size >= MAX_COLLECTED_MEDIA) break
+                    scanDir(sub, depth + 1)
+                }
+            }
+
+            scanDir(rootCanonical, 0)
+
+            collected.sortWith { lhs, rhs ->
+                val lMod = lhs.modifiedMs ?: 0L
+                val rMod = rhs.modifiedMs ?: 0L
+                if (lMod != rMod) {
+                    rMod.compareTo(lMod)
+                } else {
+                    rhs.name.compareTo(lhs.name, ignoreCase = true)
+                }
+            }
+            return if (collected.size > limit) collected.subList(0, limit) else collected
         }
 
         internal fun buildVirtualMediaNodes(
@@ -625,25 +906,6 @@ class AndroidStorageProvider(
                 } else {
                     a.name.compareTo(b.name, ignoreCase = true)
                 }
-            }
-        }
-
-        fun hasAnyMediaPermission(context: Context): Boolean {
-            if (hasAllFilesPermission(context)) return true
-            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.READ_MEDIA_IMAGES,
-                ) == PackageManager.PERMISSION_GRANTED ||
-                    ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.READ_MEDIA_VIDEO,
-                    ) == PackageManager.PERMISSION_GRANTED
-            } else {
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.READ_EXTERNAL_STORAGE,
-                ) == PackageManager.PERMISSION_GRANTED
             }
         }
 

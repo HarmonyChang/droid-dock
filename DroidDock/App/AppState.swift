@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -21,6 +22,9 @@ final class AppState {
     var showUpdateSheet = false
     private(set) var discoveredCompanionEndpoints: [DiscoveredCompanionEndpoint] = []
     private(set) var trustedCompanionDevices: [TrustedCompanionDevice] = []
+    private(set) var companionBackgroundHint: String?
+    private(set) var companionUpdateNotice: CompanionAppUpdateNotice?
+    private(set) var companionPushState: CompanionPushUpdateState = .idle
     private(set) var currentDeviceStatus: DeviceStatusInfo?
     private(set) var isRefreshingDeviceStatus = false
     var palette: ElegantPalette {
@@ -31,8 +35,12 @@ final class AppState {
 
     private var lastLoadedDeviceID: DeviceID?
     private var lastLoadedState: DeviceState?
+    private var lastLoadedSessionID: ObjectIdentifier?
+    private var dismissedCompanionUpdateKey: String?
     private var statusPollingTask: Task<Void, Never>?
     private var launchUpdateTask: Task<Void, Never>?
+    private var activeConnectionActivity: NSObjectProtocol?
+    private var appActiveObserver: NSObjectProtocol?
 
     convenience init() {
         let client = ADBClient()
@@ -94,6 +102,12 @@ final class AppState {
         resolvedCompanionBackend.configureOnDiscoveredUpdate { [weak self] list in
             self?.discoveredCompanionEndpoints = list
         }
+        resolvedCompanionBackend.configureOnBackgroundRestrictionHint { [weak self] hint in
+            self?.companionBackgroundHint = hint
+        }
+        resolvedCompanionBackend.configureOnCompanionInfoUpdated { [weak self] in
+            self?.refreshCompanionUpdateNotice()
+        }
         resolvedPairing.configureOnDevicePaired { [weak self] pairedDevice in
             guard let self else { return }
             self.trustedCompanionDevices = self.companionTrustStore.trustedDevices()
@@ -139,6 +153,17 @@ final class AppState {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
             return
         }
+        if appActiveObserver == nil {
+            appActiveObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    await self?.handleApplicationBecameActive()
+                }
+            }
+        }
         guard launchUpdateTask == nil else { return }
         launchUpdateTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -150,8 +175,34 @@ final class AppState {
     func stop() {
         launchUpdateTask?.cancel()
         launchUpdateTask = nil
+        if let observer = appActiveObserver {
+            NotificationCenter.default.removeObserver(observer)
+            appActiveObserver = nil
+        }
+        if let activity = activeConnectionActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            activeConnectionActivity = nil
+        }
         stopStatusPolling()
         deviceManager.stop()
+    }
+
+    func handleApplicationBecameActive() async {
+        Log.device.info("App became active; checking companion & device connection state")
+        await companionBackend.handleApplicationBecameActive()
+        if deviceManager.currentDevice == nil || deviceManager.currentState != .ready {
+            await deviceManager.refresh()
+        }
+        await syncWithCurrentDeviceIfNeeded()
+        if deviceManager.currentState == .ready,
+           !browser.isDeviceLocked,
+           !browser.isLoading,
+           browser.hasActiveSession {
+            if (browser.isMediaMode && browser.mediaNodes.isEmpty)
+                || (!browser.isMediaMode && browser.selectedSidebar != .transfers && browser.nodes.isEmpty) {
+                await browser.reload()
+            }
+        }
     }
 
     func refreshDeviceStatus(force: Bool = false) async {
@@ -198,16 +249,89 @@ final class AppState {
         await syncWithCurrentDeviceIfNeeded(forceReload: true)
     }
 
+    func refreshCompanionUpdateNotice() {
+        guard deviceManager.currentState == .ready,
+              let dev = deviceManager.currentDevice,
+              dev.transport == .wifi else {
+            companionUpdateNotice = nil
+            companionPushState = .idle
+            return
+        }
+        let bundledAPK = CompanionPairingService.resolveBundledCompanionAPKInfo()
+        let notice = companionBackend.checkAvailableCompanionUpdate(for: dev.id, bundledAPK: bundledAPK)
+        if let notice, notice.dismissalKey == dismissedCompanionUpdateKey {
+            companionUpdateNotice = nil
+            return
+        }
+        if companionUpdateNotice?.dismissalKey != notice?.dismissalKey {
+            companionPushState = .idle
+        }
+        companionUpdateNotice = notice
+    }
+
+    func dismissCompanionUpdateNotice() {
+        if let key = companionUpdateNotice?.dismissalKey {
+            dismissedCompanionUpdateKey = key
+        }
+        companionUpdateNotice = nil
+    }
+
+    func pushCompanionUpdateToPhone() {
+        if case .pushing = companionPushState { return }
+        guard let devID = deviceManager.selectedDeviceID,
+              let notice = companionUpdateNotice,
+              notice.deviceID == devID,
+              notice.supportsDirectPush,
+              let bundledAPK = CompanionPairingService.resolveBundledCompanionAPKInfo() else {
+            return
+        }
+        let totalBytes = max(1, bundledAPK.meta.sizeBytes)
+        companionPushState = .pushing(progress: 0)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let staged = try await self.companionBackend.pushBundledCompanionUpdate(
+                    to: devID,
+                    bundledAPK: bundledAPK
+                ) { sentBytes in
+                    let ratio = min(1.0, max(0.0, Double(sentBytes) / Double(totalBytes)))
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        if case .pushing = self.companionPushState {
+                            self.companionPushState = .pushing(progress: ratio)
+                        }
+                    }
+                }
+                self.companionPushState = .pushed(
+                    versionName: staged.versionName,
+                    versionCode: staged.versionCode
+                )
+            } catch {
+                self.companionPushState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
     func syncWithCurrentDeviceIfNeeded(forceReload: Bool = false) async {
         let deviceID = deviceManager.selectedDeviceID
         let state = deviceManager.currentState
         let session = deviceManager.currentSession
+        let sessionID = session.map(ObjectIdentifier.init)
+        let browserMissingSession = (state == .ready && session != nil && !browser.hasActiveSession)
 
-        if !forceReload && deviceID == lastLoadedDeviceID && state == lastLoadedState {
+        updateAppNapAssertion()
+        refreshCompanionUpdateNotice()
+
+        if !forceReload
+            && !browserMissingSession
+            && deviceID == lastLoadedDeviceID
+            && state == lastLoadedState
+            && sessionID == lastLoadedSessionID {
             return
         }
         lastLoadedDeviceID = deviceID
         lastLoadedState = state
+        lastLoadedSessionID = sessionID
 
         guard let deviceID else {
             stopStatusPolling()
@@ -267,6 +391,23 @@ final class AppState {
                     }
                 }
             }
+        }
+    }
+
+    private func updateAppNapAssertion() {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            return
+        }
+        if !deviceManager.devices.isEmpty {
+            if activeConnectionActivity == nil {
+                activeConnectionActivity = ProcessInfo.processInfo.beginActivity(
+                    options: .userInitiatedAllowingIdleSystemSleep,
+                    reason: "Keep active Android device connection responsive"
+                )
+            }
+        } else if let activity = activeConnectionActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            activeConnectionActivity = nil
         }
     }
 

@@ -19,10 +19,7 @@ actor ThumbnailPipeline {
     private let maxConcurrentDecodes: Int
     private var activeDecodes = 0
     private var decodeWaiters: [CheckedContinuation<Void, Never>] = []
-    private var activeDeviceSlots = 0
-    private var isPreviewPrioritized = false
-    private var isTransferPrioritized = false
-    private var deviceSlotWaiters: [(id: UUID, maxSlots: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    private let deviceSlotGate = DeviceSlotGate()
 
     init(
         cacheDirectory: URL? = nil,
@@ -85,18 +82,12 @@ actor ThumbnailPipeline {
 
     /// 当用户打开高清原图预览时暂停后台缩略图设备 I/O，确保双击查看秒级拿到原图。
     func setPreviewPrioritized(_ active: Bool) {
-        isPreviewPrioritized = active
-        if !active {
-            wakeNextDeviceWaiterIfPossible()
-        }
+        deviceSlotGate.setPreviewPrioritized(active)
     }
 
     /// 当批量传输队列运行时暂停后台缩略图设备 I/O，避免抢占同一条 USB MTP 管道。
     func setTransferPrioritized(_ active: Bool) {
-        isTransferPrioritized = active
-        if !active {
-            wakeNextDeviceWaiterIfPossible()
-        }
+        deviceSlotGate.setTransferPrioritized(active)
     }
 
     /// 按顺序尝试：内存 → 磁盘 → LIFO 设备通道（原生 `GetThumb` / 128 KB EXIF）→ 小文件下载后生成 320 px JPEG。
@@ -244,53 +235,11 @@ actor ThumbnailPipeline {
     }
 
     private func withDeviceThumbnailSlot<T: Sendable>(maxSlots: Int, _ work: () async throws -> T) async throws -> T {
-        let clampedLimit = max(1, maxSlots)
-        while activeDeviceSlots >= clampedLimit || isPreviewPrioritized || isTransferPrioritized {
-            if Task.isCancelled {
-                wakeNextDeviceWaiterIfPossible()
-                throw CancellationError()
-            }
-            let waiterID = UUID()
-            await withTaskCancellationHandler {
-                await withCheckedContinuation { continuation in
-                    if activeDeviceSlots < clampedLimit && !isPreviewPrioritized && !isTransferPrioritized && !Task.isCancelled {
-                        continuation.resume()
-                    } else if Task.isCancelled {
-                        continuation.resume()
-                    } else {
-                        deviceSlotWaiters.append((waiterID, clampedLimit, continuation))
-                    }
-                }
-            } onCancel: {
-                Task { await self.cancelDeviceWaiter(id: waiterID) }
-            }
-        }
-        if Task.isCancelled {
-            wakeNextDeviceWaiterIfPossible()
-            throw CancellationError()
-        }
-        activeDeviceSlots += 1
-        wakeNextDeviceWaiterIfPossible()
+        try await deviceSlotGate.acquire(maxSlots: maxSlots)
         defer {
-            activeDeviceSlots -= 1
-            wakeNextDeviceWaiterIfPossible()
+            deviceSlotGate.release()
         }
         return try await work()
-    }
-
-    private func cancelDeviceWaiter(id: UUID) {
-        if let idx = deviceSlotWaiters.firstIndex(where: { $0.id == id }) {
-            let waiter = deviceSlotWaiters.remove(at: idx)
-            waiter.continuation.resume()
-        }
-    }
-
-    private func wakeNextDeviceWaiterIfPossible() {
-        guard !isPreviewPrioritized, !isTransferPrioritized else { return }
-        if let idx = deviceSlotWaiters.lastIndex(where: { activeDeviceSlots < $0.maxSlots }) {
-            let waiter = deviceSlotWaiters.remove(at: idx)
-            waiter.continuation.resume()
-        }
     }
 
     private func withDecodeSlot<T: Sendable>(_ work: () async throws -> T) async throws -> T {
@@ -665,6 +614,141 @@ private final class LoadingRequestBox: @unchecked Sendable {
     let request: AVAssetResourceLoadingRequest
     init(_ request: AVAssetResourceLoadingRequest) {
         self.request = request
+    }
+}
+
+/// 受 `NSLock` 保护的设备缩略图并发槽位门控（LIFO 调度 + 预览/传输让路 + 同步取消）。
+/// 独立于 `ThumbnailPipeline` actor，规避 Swift 6 在 actor 内嵌套
+/// `withTaskCancellationHandler` + `withCheckedContinuation` 时遗漏 `_swift_task_switch` 的代码生成缺陷。
+private final class DeviceSlotGate: @unchecked Sendable {
+    private final class WaiterEntry: @unchecked Sendable {
+        let maxSlots: Int
+        var continuation: CheckedContinuation<Void, Never>?
+        var isCompleted = false
+
+        init(maxSlots: Int) {
+            self.maxSlots = maxSlots
+        }
+    }
+
+    private let lock = NSLock()
+    private var activeSlots = 0
+    private var isPreviewPrioritized = false
+    private var isTransferPrioritized = false
+    private var waiters: [WaiterEntry] = []
+
+    func setPreviewPrioritized(_ active: Bool) {
+        let toResume = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            isPreviewPrioritized = active
+            guard !active else { return [] }
+            return dequeueEligibleWaitersLocked()
+        }
+        for continuation in toResume {
+            continuation.resume()
+        }
+    }
+
+    func setTransferPrioritized(_ active: Bool) {
+        let toResume = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            isTransferPrioritized = active
+            guard !active else { return [] }
+            return dequeueEligibleWaitersLocked()
+        }
+        for continuation in toResume {
+            continuation.resume()
+        }
+    }
+
+    func acquire(maxSlots: Int) async throws {
+        let clampedLimit = max(1, maxSlots)
+        while true {
+            if Task.isCancelled {
+                wakeEligibleWaiters()
+                throw CancellationError()
+            }
+            if tryAcquireImmediately(maxSlots: clampedLimit) {
+                return
+            }
+            let entry = WaiterEntry(maxSlots: clampedLimit)
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    let shouldResumeImmediately = lock.withLock { () -> Bool in
+                        if entry.isCompleted || Task.isCancelled {
+                            entry.isCompleted = true
+                            return true
+                        }
+                        if activeSlots < clampedLimit && !isPreviewPrioritized && !isTransferPrioritized {
+                            entry.isCompleted = true
+                            return true
+                        }
+                        entry.continuation = continuation
+                        waiters.append(entry)
+                        return false
+                    }
+                    if shouldResumeImmediately {
+                        continuation.resume()
+                    }
+                }
+            } onCancel: {
+                let cancelledContinuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                    guard !entry.isCompleted else { return nil }
+                    entry.isCompleted = true
+                    if let idx = waiters.firstIndex(where: { $0 === entry }) {
+                        waiters.remove(at: idx)
+                    }
+                    let cont = entry.continuation
+                    entry.continuation = nil
+                    return cont
+                }
+                cancelledContinuation?.resume()
+            }
+        }
+    }
+
+    func release() {
+        let toResume = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            activeSlots = max(0, activeSlots - 1)
+            return dequeueEligibleWaitersLocked()
+        }
+        for continuation in toResume {
+            continuation.resume()
+        }
+    }
+
+    private func tryAcquireImmediately(maxSlots: Int) -> Bool {
+        lock.withLock {
+            guard !Task.isCancelled,
+                  activeSlots < maxSlots,
+                  !isPreviewPrioritized,
+                  !isTransferPrioritized else {
+                return false
+            }
+            activeSlots += 1
+            return true
+        }
+    }
+
+    private func wakeEligibleWaiters() {
+        let toResume = lock.withLock { dequeueEligibleWaitersLocked() }
+        for continuation in toResume {
+            continuation.resume()
+        }
+    }
+
+    private func dequeueEligibleWaitersLocked() -> [CheckedContinuation<Void, Never>] {
+        guard !isPreviewPrioritized, !isTransferPrioritized else { return [] }
+        var toResume: [CheckedContinuation<Void, Never>] = []
+        var projectedActive = activeSlots
+        while let idx = waiters.lastIndex(where: { projectedActive < $0.maxSlots }) {
+            let entry = waiters.remove(at: idx)
+            entry.isCompleted = true
+            if let cont = entry.continuation {
+                entry.continuation = nil
+                toResume.append(cont)
+                projectedActive += 1
+            }
+        }
+        return toResume
     }
 }
 

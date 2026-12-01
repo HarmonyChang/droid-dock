@@ -146,6 +146,51 @@ struct CompanionInfoResponse: Codable, Sendable {
     let hasAllFilesAccess: Bool
     let storages: [CompanionStorageDto]
     let status: CompanionStatusDto?
+    let appVersionName: String?
+    let appVersionCode: Int?
+    let supportsCompanionUpdate: Bool?
+}
+
+struct CompanionUpdateStageResponse: Codable, Sendable, Equatable {
+    let ok: Bool
+    let versionName: String
+    let versionCode: Int
+    let sha256: String
+    let sizeBytes: UInt64
+}
+
+struct BundledCompanionAPKMeta: Codable, Sendable, Equatable {
+    let versionName: String
+    let versionCode: Int
+    let sha256: String
+    let sizeBytes: UInt64
+}
+
+struct BundledCompanionAPKInfo: Sendable, Equatable {
+    let apkURL: URL
+    let meta: BundledCompanionAPKMeta
+}
+
+struct CompanionAppUpdateNotice: Sendable, Equatable {
+    let deviceID: DeviceID
+    let deviceName: String
+    let currentVersionName: String?
+    let currentVersionCode: Int?
+    let targetVersionName: String
+    let targetVersionCode: Int
+    let apkSizeBytes: UInt64
+    let supportsDirectPush: Bool
+
+    var dismissalKey: String {
+        "\(deviceID.rawValue)|\(targetVersionCode)|\(targetVersionName)"
+    }
+}
+
+enum CompanionPushUpdateState: Equatable, Sendable {
+    case idle
+    case pushing(progress: Double)
+    case pushed(versionName: String, versionCode: Int)
+    case failed(String)
 }
 
 struct CompanionNodeDto: Codable, Sendable {

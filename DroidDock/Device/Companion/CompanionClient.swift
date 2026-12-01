@@ -24,9 +24,9 @@ final class CompanionClient: Sendable {
         self.authToken = authToken
     }
 
-    func fetchInfo() async throws -> CompanionInfoResponse {
+    func fetchInfo(timeout: TimeInterval = 10) async throws -> CompanionInfoResponse {
         let url = try buildURL(path: "/v1/info")
-        let (data, _) = try await performDataRequest(url: url, method: "GET", timeout: 8)
+        let (data, _) = try await performDataRequest(url: url, method: "GET", timeout: timeout)
         return try JSONDecoder().decode(CompanionInfoResponse.self, from: data)
     }
 
@@ -63,23 +63,19 @@ final class CompanionClient: Sendable {
             }
         }
         let url = try buildURL(path: "/v1/thumb", queryItems: items)
-        let request = makeAuthorizedRequest(url: url, method: "GET", timeout: 12)
-
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await Self.sharedSession.data(for: request)
-        } catch {
-            throw Self.mapNetworkError(error)
-        }
-
-        guard let http = response as? HTTPURLResponse else {
-            throw DeviceError.disconnected
-        }
+        let timeout: TimeInterval = size > 512 ? 15 : 12
+        let request = makeAuthorizedRequest(url: url, method: "GET", timeout: timeout)
+        let startTime = Date()
+        let (data, http) = try await sendRequestWithLogging(request, startTime: startTime)
         if http.statusCode == 404 {
             return nil
         }
-        try Self.validateHTTPStatus(http, data: data)
+        try validateHTTPStatusWithLogging(http, data: data, request: request, startTime: startTime)
         return data.isEmpty ? nil : data
+    }
+
+    func previewImage(for node: RemoteNode, maxPixelSize: Int = 1920) async throws -> Data? {
+        try await thumbnail(for: node, size: maxPixelSize)
     }
 
     func readPartial(_ node: RemoteNode, offset: UInt64, length: Int) async throws -> Data? {
@@ -95,20 +91,12 @@ final class CompanionClient: Sendable {
         let clampedEnd = node.size > 0 ? min(node.size - 1, requestedEnd) : requestedEnd
         request.setValue("bytes=\(offset)-\(clampedEnd)", forHTTPHeaderField: "Range")
 
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await Self.sharedSession.data(for: request)
-        } catch {
-            throw Self.mapNetworkError(error)
-        }
-
-        guard let http = response as? HTTPURLResponse else {
-            throw DeviceError.disconnected
-        }
+        let startTime = Date()
+        let (data, http) = try await sendRequestWithLogging(request, startTime: startTime)
         if http.statusCode == 416 {
             return Data()
         }
-        try Self.validateHTTPStatus(http, data: data)
+        try validateHTTPStatusWithLogging(http, data: data, request: request, startTime: startTime)
         if http.statusCode == 200 {
             let intOffset = Int(min(offset, UInt64(Int.max)))
             guard intOffset < data.count else { return Data() }
@@ -139,7 +127,6 @@ final class CompanionClient: Sendable {
             progress(written)
         }
         try await transfer
-        try handle.synchronize()
     }
 
     func upload(
@@ -165,6 +152,46 @@ final class CompanionClient: Sendable {
         request.setValue("\(fileSize)", forHTTPHeaderField: "Content-Length")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
 
+        let data = try await performFileUpload(request, fromFile: fileURL, progress: progress)
+        let dto = try JSONDecoder().decode(CompanionNodeDto.self, from: data)
+        progress(fileSize)
+        return dto.toRemoteNode()
+    }
+
+    func pushCompanionUpdate(
+        apkURL: URL,
+        meta: BundledCompanionAPKMeta,
+        progress: @Sendable (UInt64) -> Void
+    ) async throws -> CompanionUpdateStageResponse {
+        let attrs = try FileManager.default.attributesOfItem(atPath: apkURL.path)
+        let fileSize = (attrs[.size] as? NSNumber)?.uint64Value ?? meta.sizeBytes
+
+        let url = try buildURL(path: "/v1/companion-update")
+        var request = makeAuthorizedRequest(url: url, method: "PUT", timeout: 60)
+        request.setValue("\(fileSize)", forHTTPHeaderField: "Content-Length")
+        request.setValue("application/vnd.android.package-archive", forHTTPHeaderField: "Content-Type")
+        request.setValue(meta.versionName, forHTTPHeaderField: "X-APK-Version-Name")
+        request.setValue("\(meta.versionCode)", forHTTPHeaderField: "X-APK-Version-Code")
+        if !meta.sha256.isEmpty {
+            request.setValue(meta.sha256, forHTTPHeaderField: "X-APK-SHA256")
+        }
+
+        Log.device.info("Companion pushing APK update to \(self.host, privacy: .public):\(self.port) version=\(meta.versionName, privacy: .public) code=\(meta.versionCode) size=\(fileSize)")
+        let data = try await performFileUpload(request, fromFile: apkURL, progress: progress)
+        let staged = try JSONDecoder().decode(CompanionUpdateStageResponse.self, from: data)
+        progress(fileSize)
+        Log.device.info("Companion APK push staged on \(self.host, privacy: .public):\(self.port) version=\(staged.versionName, privacy: .public) code=\(staged.versionCode)")
+        return staged
+    }
+
+    private func performFileUpload(
+        _ request: URLRequest,
+        fromFile fileURL: URL,
+        progress: @Sendable (UInt64) -> Void
+    ) async throws -> Data {
+        let method = request.httpMethod ?? "PUT"
+        let path = request.url?.path ?? "/"
+        let startTime = Date()
         let (progressStream, progressContinuation) = AsyncStream.makeStream(
             of: UInt64.self,
             bufferingPolicy: .bufferingNewest(1)
@@ -180,17 +207,18 @@ final class CompanionClient: Sendable {
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await uploadResult
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
+            let elapsedMs = Int(Date().timeIntervalSince(startTime) * 1000)
+            Log.device.warning("Companion upload failed on \(self.host, privacy: .public):\(self.port) \(method, privacy: .public) \(path, privacy: .public) elapsed=\(elapsedMs)ms: \(error.localizedDescription, privacy: .public)")
             throw Self.mapNetworkError(error)
         }
-
         guard let http = response as? HTTPURLResponse else {
             throw DeviceError.disconnected
         }
-        try Self.validateHTTPStatus(http, data: data)
-        let dto = try JSONDecoder().decode(CompanionNodeDto.self, from: data)
-        progress(fileSize)
-        return dto.toRemoteNode()
+        try validateHTTPStatusWithLogging(http, data: data, method: method, path: path, startTime: startTime)
+        return data
     }
 
     func makeDirectory(_ name: String, in dir: String, storage: UInt32) async throws {
@@ -207,16 +235,9 @@ final class CompanionClient: Sendable {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await Self.sharedSession.data(for: request)
-        } catch {
-            throw Self.mapNetworkError(error)
-        }
-        guard let http = response as? HTTPURLResponse else {
-            throw DeviceError.disconnected
-        }
-        try Self.validateHTTPStatus(http, data: data)
+        let startTime = Date()
+        let (data, http) = try await sendRequestWithLogging(request, startTime: startTime)
+        try validateHTTPStatusWithLogging(http, data: data, request: request, startTime: startTime)
     }
 
     func delete(_ node: RemoteNode) async throws {
@@ -247,22 +268,88 @@ final class CompanionClient: Sendable {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = method
         request.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization")
+        // 服务端每次响应后主动关闭连接，客户端显式声明 close 以减少陈旧连接复用触发 -1005
+        request.setValue("close", forHTTPHeaderField: "Connection")
         return request
     }
 
     private func performDataRequest(url: URL, method: String, timeout: TimeInterval) async throws -> (Data, HTTPURLResponse) {
         let request = makeAuthorizedRequest(url: url, method: method, timeout: timeout)
+        let startTime = Date()
+        let (data, http) = try await sendRequestWithLogging(request, startTime: startTime)
+        try validateHTTPStatusWithLogging(http, data: data, request: request, startTime: startTime)
+        return (data, http)
+    }
+
+    private func performDataWithSingleRetry(request: URLRequest, allowRetry: Bool) async throws -> (Data, URLResponse) {
+        let path = request.url?.path ?? "/"
+        do {
+            return try await Self.sharedSession.data(for: request)
+        } catch let urlError as URLError where urlError.code == .networkConnectionLost && allowRetry && !Task.isCancelled {
+            Log.device.warning("Companion GET connection lost on \(self.host, privacy: .public):\(self.port) \(path, privacy: .public), retrying once")
+            try await Task.sleep(nanoseconds: 150_000_000)
+            return try await Self.sharedSession.data(for: request)
+        }
+    }
+
+    private func sendRequestWithLogging(_ request: URLRequest, startTime: Date) async throws -> (Data, HTTPURLResponse) {
+        let method = request.httpMethod ?? "GET"
+        let path = request.url?.path ?? "/"
+        let allowRetry = (method == "GET")
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await Self.sharedSession.data(for: request)
+            (data, response) = try await performDataWithSingleRetry(request: request, allowRetry: allowRetry)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError {
+            if urlError.code == .cancelled && Task.isCancelled {
+                throw CancellationError()
+            }
+            let elapsedMs = Int(Date().timeIntervalSince(startTime) * 1000)
+            Log.device.warning("Companion HTTP request failed on \(self.host, privacy: .public):\(self.port) \(method, privacy: .public) \(path, privacy: .public) code=\(urlError.code.rawValue) elapsed=\(elapsedMs)ms: \(urlError.localizedDescription, privacy: .public)")
+            throw Self.mapNetworkError(urlError)
         } catch {
+            let elapsedMs = Int(Date().timeIntervalSince(startTime) * 1000)
+            Log.device.warning("Companion HTTP request failed on \(self.host, privacy: .public):\(self.port) \(method, privacy: .public) \(path, privacy: .public) elapsed=\(elapsedMs)ms: \(error.localizedDescription, privacy: .public)")
             throw Self.mapNetworkError(error)
         }
         guard let http = response as? HTTPURLResponse else {
+            Log.device.error("Companion non-HTTP response on \(self.host, privacy: .public):\(self.port) \(method, privacy: .public) \(path, privacy: .public)")
             throw DeviceError.disconnected
         }
-        try Self.validateHTTPStatus(http, data: data)
         return (data, http)
+    }
+
+    private func validateHTTPStatusWithLogging(
+        _ http: HTTPURLResponse,
+        data: Data?,
+        request: URLRequest,
+        startTime: Date
+    ) throws {
+        try validateHTTPStatusWithLogging(
+            http,
+            data: data,
+            method: request.httpMethod ?? "GET",
+            path: request.url?.path ?? "/",
+            startTime: startTime
+        )
+    }
+
+    private func validateHTTPStatusWithLogging(
+        _ http: HTTPURLResponse,
+        data: Data?,
+        method: String,
+        path: String,
+        startTime: Date
+    ) throws {
+        do {
+            try Self.validateHTTPStatus(http, data: data)
+        } catch {
+            let elapsedMs = Int(Date().timeIntervalSince(startTime) * 1000)
+            let serverCode = Self.extractServerError(data) ?? "none"
+            Log.device.warning("Companion HTTP error on \(self.host, privacy: .public):\(self.port) \(method, privacy: .public) \(path, privacy: .public) status=\(http.statusCode) serverError=\(serverCode, privacy: .public) elapsed=\(elapsedMs)ms")
+            throw error
+        }
     }
 
     fileprivate static func validateHTTPStatus(_ http: HTTPURLResponse, data: Data?) throws {
@@ -300,7 +387,7 @@ final class CompanionClient: Sendable {
         return error
     }
 
-    fileprivate static func mapNetworkError(_ error: Error) -> Error {
+    static func mapNetworkError(_ error: Error) -> Error {
         if error is CancellationError {
             return CancellationError()
         }
@@ -311,7 +398,9 @@ final class CompanionClient: Sendable {
             switch urlError.code {
             case .cancelled:
                 return Task.isCancelled ? CancellationError() : DeviceError.underlying("请求已取消")
-            case .timedOut, .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet, .cannotFindHost:
+            case .timedOut:
+                return DeviceError.underlying("无线连接响应超时，请稍后重试")
+            case .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet, .cannotFindHost:
                 return DeviceError.disconnected
             default:
                 return DeviceError.underlying(urlError.localizedDescription)

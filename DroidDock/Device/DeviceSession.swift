@@ -27,6 +27,10 @@ actor DeviceSession {
         try await run { try await provider.thumbnail(for: node) }
     }
 
+    func previewImage(for node: RemoteNode, maxPixelSize: Int = 1920) async throws -> Data? {
+        try await run { try await provider.previewImage(for: node, maxPixelSize: maxPixelSize) }
+    }
+
     func download(_ node: RemoteNode, to url: URL, progress: @Sendable (UInt64) -> Void) async throws {
         try await run { try await provider.download(node, to: url, progress: progress) }
     }

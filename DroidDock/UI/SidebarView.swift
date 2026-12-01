@@ -466,7 +466,7 @@ struct SidebarView: View {
         case .ready:
             return "已连接 · \(linkLabel)"
         case .locked:
-            return "待解锁 · \(linkLabel)"
+            return device.transport == .wifi ? "待授权 · \(linkLabel)" : "待解锁 · \(linkLabel)"
         case .detected, .busy:
             return "正在连接 · \(linkLabel)"
         case .error:

@@ -335,6 +335,7 @@ final class BrowserModel {
     private(set) var isLoadingPreview: Bool = false
     private(set) var previewError: String?
     private var previewLoadTask: Task<Void, Never>?
+    private var quickPreviewTask: Task<Void, Never>?
     private var previewPrefetchTask: Task<Void, Never>?
     private var lockedRetryTask: Task<Void, Never>?
 
@@ -357,6 +358,7 @@ final class BrowserModel {
     }
 
     var isMediaMode: Bool { selectedSidebar.isMediaSection }
+    var hasActiveSession: Bool { activeSession != nil }
     var canGoBack: Bool { !isMediaMode && !backStack.isEmpty }
     var canGoForward: Bool { !isMediaMode && !forwardStack.isEmpty }
     var canMutateDirectory: Bool { activeSession != nil && !isDeviceLocked && !isMediaMode && selectedSidebar != .transfers }
@@ -623,6 +625,8 @@ final class BrowserModel {
         guard !node.isDirectory, let session = activeSession else { return }
         let devID = activeDeviceID?.rawValue ?? "default"
         previewLoadTask?.cancel()
+        quickPreviewTask?.cancel()
+        quickPreviewTask = nil
         previewPrefetchTask?.cancel()
         previewPrefetchTask = nil
         previewError = nil
@@ -666,9 +670,35 @@ final class BrowserModel {
                 guard let self else { return }
                 await self.thumbnailPipeline.setPreviewPrioritized(true)
                 defer {
+                    self.quickPreviewTask?.cancel()
+                    self.quickPreviewTask = nil
                     Task { await self.thumbnailPipeline.setPreviewPrioritized(false) }
                     if self.previewingNode?.id == node.id {
                         self.isLoadingPreview = false
+                    }
+                }
+                if session.supportsConcurrentThumbnails && node.size > 512_000 {
+                    self.quickPreviewTask = Task { @MainActor [weak self] in
+                        guard let self,
+                              let previewData = try? await session.previewImage(for: node, maxPixelSize: 1920),
+                              !previewData.isEmpty else {
+                            return
+                        }
+                        guard !Task.isCancelled,
+                              self.previewingNode?.id == node.id,
+                              self.previewLocalURL == nil else {
+                            return
+                        }
+                        let quickImage = await Task.detached(priority: .userInitiated) {
+                            Self.decodeQuickPreviewImage(from: previewData)
+                        }.value
+                        guard !Task.isCancelled,
+                              let quickImage,
+                              self.previewingNode?.id == node.id,
+                              self.previewLocalURL == nil else {
+                            return
+                        }
+                        self.previewFullImage = quickImage
                     }
                 }
                 do {
@@ -682,6 +712,8 @@ final class BrowserModel {
                         try await self.downloadPreviewWithProgress(node: node, to: cacheURL, session: session)
                     }
                     try Task.checkCancellation()
+                    self.quickPreviewTask?.cancel()
+                    self.quickPreviewTask = nil
                     let decoded = await Self.decodeHighResImageAndMetadata(from: cacheURL, node: node)
                     guard !Task.isCancelled, self.previewingNode?.id == node.id else { return }
                     self.previewLocalURL = cacheURL
@@ -748,6 +780,8 @@ final class BrowserModel {
     func closePreview() {
         previewLoadTask?.cancel()
         previewLoadTask = nil
+        quickPreviewTask?.cancel()
+        quickPreviewTask = nil
         previewPrefetchTask?.cancel()
         previewPrefetchTask = nil
         previewingNode = nil
@@ -1028,7 +1062,7 @@ final class BrowserModel {
 
     private func loadActiveSection(forceRefreshMedia: Bool) async {
         if isMediaMode {
-            if !hasLoadedMedia || forceRefreshMedia {
+            if !hasLoadedMedia || mediaNodes.isEmpty || forceRefreshMedia {
                 await loadMedia()
             }
         } else if selectedSidebar != .transfers {
@@ -1104,25 +1138,50 @@ final class BrowserModel {
 
     private func scheduleAdjacentPreviewPrefetch(after node: RemoteNode, deviceID: String, session: DeviceSession) {
         let photos = previewablePhotos
-        guard let idx = photos.firstIndex(where: { $0.id == node.id }),
-              idx + 1 < photos.count else {
+        guard let idx = photos.firstIndex(where: { $0.id == node.id }) else {
             return
         }
-        let nextNode = photos[idx + 1]
-        let nextURL = previewCacheURL(for: nextNode, deviceID: deviceID)
-        guard !FileManager.default.fileExists(atPath: nextURL.path) else { return }
+        let candidateIndices = [idx + 1, idx - 1].filter { photos.indices.contains($0) }
+        let targets = candidateIndices.compactMap { candidateIdx -> (node: RemoteNode, url: URL)? in
+            let neighbor = photos[candidateIdx]
+            let neighborURL = previewCacheURL(for: neighbor, deviceID: deviceID)
+            guard !FileManager.default.fileExists(atPath: neighborURL.path) else {
+                return nil
+            }
+            return (neighbor, neighborURL)
+        }
+        guard !targets.isEmpty else { return }
 
         previewPrefetchTask?.cancel()
         previewPrefetchTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 250_000_000)
-            guard !Task.isCancelled,
-                  let self,
-                  self.previewingNode?.id == node.id,
-                  self.activeDeviceID?.rawValue ?? "default" == deviceID else {
-                return
+            for target in targets {
+                guard !Task.isCancelled,
+                      let self,
+                      self.previewingNode?.id == node.id,
+                      (self.activeDeviceID?.rawValue ?? "default") == deviceID else {
+                    return
+                }
+                if !FileManager.default.fileExists(atPath: target.url.path) {
+                    try? await self.downloadPreviewFile(node: target.node, to: target.url, session: session)
+                }
             }
-            try? await self.downloadPreviewFile(node: nextNode, to: nextURL, session: session)
         }
+    }
+
+    private nonisolated static func decodeQuickPreviewImage(from data: Data) -> NSImage? {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2048,
+            ]
+            if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+            }
+        }
+        return NSImage(data: data)
     }
 
     private static func decodeHighResImageAndMetadata(
@@ -1133,7 +1192,7 @@ final class BrowserModel {
             let metadata = PhotoMetadata.extract(from: url, node: node, isOriginal: true)
             if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
                 let decodeOptions: [CFString: Any] = [
-                    kCGImageSourceThumbnailMaxPixelSize: 6144,
+                    kCGImageSourceThumbnailMaxPixelSize: 3840,
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
                     kCGImageSourceShouldCacheImmediately: true,

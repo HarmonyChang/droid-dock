@@ -9,13 +9,22 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.service.quicksettings.TileService
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.droiddock.companion.R
 import com.droiddock.companion.data.TrustStore
@@ -53,10 +62,20 @@ object CompanionServiceState {
  */
 class CompanionForegroundService : Service() {
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val serverLock = Any()
     private var httpServer: CompanionHttpServer? = null
+    private var tearingDown = false
+    private var isRecoveringServer = false
+    private var serverRestartCount = 0
     private var nsdManager: NsdManager? = null
     private var nsdListener: NsdManager.RegistrationListener? = null
+    private val nsdLock = Any()
     private var wifiLock: WifiManager.WifiLock? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private var wifiNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var activeDeviceId: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -73,9 +92,23 @@ class CompanionForegroundService : Service() {
         }
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground service timeout reached (startId=$startId, fgsType=$fgsType)")
+        CompanionServiceState.update {
+            it.copy(
+                isRunning = false,
+                lastError = "无线服务已达系统单次后台时长上限，请重新开启",
+            )
+        }
+        stopServiceCleanly()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            super.onTimeout(startId, fgsType)
+        }
+    }
+
     override fun onDestroy() {
         teardownServerAndDiscovery()
-        CompanionServiceState.update { CompanionRuntimeState(isRunning = false) }
+        CompanionServiceState.update { it.copy(isRunning = false, mdnsRegistered = false, connectedMacName = null) }
         requestTileRefresh()
         super.onDestroy()
     }
@@ -93,8 +126,12 @@ class CompanionForegroundService : Service() {
             startForeground(NOTIFICATION_ID, initialNotif)
         }
 
-        if (httpServer != null) {
-            val existingPort = httpServer?.listeningPort ?: 0
+        val existingServer = synchronized(serverLock) {
+            tearingDown = false
+            httpServer
+        }
+        if (existingServer != null && existingServer.isAccepting) {
+            val existingPort = existingServer.listeningPort
             val lanIp = AndroidStorageProvider.findLanIPv4Address()
             CompanionServiceState.update {
                 it.copy(isRunning = true, port = existingPort, lanIp = lanIp, lastError = null)
@@ -104,22 +141,12 @@ class CompanionForegroundService : Service() {
 
         runCatching {
             val trustStore = TrustStore.create(applicationContext)
-            val provider = AndroidStorageProvider(applicationContext, trustStore)
-            val server = CompanionHttpServer(
-                trustStore = trustStore,
-                provider = provider,
-                onMacAuthenticated = { macName ->
-                    val prev = CompanionServiceState.state.value.connectedMacName
-                    if (prev != macName) {
-                        CompanionServiceState.update { it.copy(connectedMacName = macName) }
-                        refreshNotification()
-                    }
-                },
-            )
-            val port = server.start()
-            httpServer = server
+            val server = createAndStartHttpServer(trustStore, isRecovery = false)
+            val port = server.listeningPort
 
             acquireWifiLock()
+            acquireWakeLock()
+            registerWifiNetworkCallback()
             val lanIp = AndroidStorageProvider.findLanIPv4Address()
             CompanionServiceState.update {
                 CompanionRuntimeState(
@@ -142,9 +169,107 @@ class CompanionForegroundService : Service() {
         }
     }
 
+    private fun createAndStartHttpServer(trustStore: TrustStore, isRecovery: Boolean): CompanionHttpServer {
+        val provider = AndroidStorageProvider(applicationContext, trustStore)
+        lateinit var createdServer: CompanionHttpServer
+        createdServer = CompanionHttpServer(
+            trustStore = trustStore,
+            provider = provider,
+            onMacAuthenticated = { macName ->
+                synchronized(serverLock) {
+                    serverRestartCount = 0
+                }
+                val prev = CompanionServiceState.state.value.connectedMacName
+                if (prev != macName) {
+                    CompanionServiceState.update { it.copy(connectedMacName = macName) }
+                    refreshNotification()
+                }
+            },
+            onAcceptLoopStopped = { cause ->
+                handleAcceptLoopStopped(createdServer, cause)
+            },
+        )
+        val port = createdServer.start()
+        synchronized(serverLock) {
+            httpServer = createdServer
+            activeDeviceId = trustStore.deviceId
+            if (!isRecovery) {
+                serverRestartCount = 0
+            }
+        }
+        Log.i(TAG, "CompanionHttpServer listening on 0.0.0.0:$port (recovery=$isRecovery)")
+        return createdServer
+    }
+
+    private fun handleAcceptLoopStopped(failedServer: CompanionHttpServer, cause: Throwable?) {
+        val shouldRecover = synchronized(serverLock) {
+            if (tearingDown || httpServer !== failedServer || isRecoveringServer) {
+                false
+            } else {
+                isRecoveringServer = true
+                true
+            }
+        }
+        if (!shouldRecover) return
+
+        val attempt = synchronized(serverLock) {
+            serverRestartCount += 1
+            serverRestartCount
+        }
+        Log.w(TAG, "CompanionHttpServer accept loop stopped unexpectedly (attempt=$attempt): ${cause?.message}")
+
+        if (attempt > 1) {
+            synchronized(serverLock) {
+                isRecoveringServer = false
+            }
+            CompanionServiceState.update {
+                it.copy(
+                    isRunning = false,
+                    mdnsRegistered = false,
+                    lastError = cause?.message?.let { msg -> "无线监听已中断：$msg" } ?: "无线监听已中断，请重新开启服务",
+                )
+            }
+            mainHandler.post { stopServiceCleanly() }
+            return
+        }
+
+        runCatching {
+            runCatching { failedServer.stop() }
+            val trustStore = TrustStore.create(applicationContext)
+            val restarted = createAndStartHttpServer(trustStore, isRecovery = true)
+            val newPort = restarted.listeningPort
+            val lanIp = AndroidStorageProvider.findLanIPv4Address()
+            CompanionServiceState.update {
+                it.copy(
+                    isRunning = true,
+                    port = newPort,
+                    lanIp = lanIp,
+                    mdnsRegistered = false,
+                    lastError = null,
+                )
+            }
+            registerMdnsService(trustStore.deviceId, newPort)
+            refreshNotification()
+            requestTileRefresh()
+        }.onFailure { err ->
+            Log.e(TAG, "Failed to restart CompanionHttpServer after accept loop stop", err)
+            CompanionServiceState.update {
+                it.copy(
+                    isRunning = false,
+                    mdnsRegistered = false,
+                    lastError = err.message?.let { msg -> "无线服务重启失败：$msg" } ?: "无线服务已中断，请重新开启",
+                )
+            }
+            mainHandler.post { stopServiceCleanly() }
+        }
+        synchronized(serverLock) {
+            isRecoveringServer = false
+        }
+    }
+
     private fun stopServiceCleanly() {
         teardownServerAndDiscovery()
-        CompanionServiceState.update { CompanionRuntimeState(isRunning = false) }
+        CompanionServiceState.update { it.copy(isRunning = false, mdnsRegistered = false, connectedMacName = null) }
         requestTileRefresh()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -160,64 +285,90 @@ class CompanionForegroundService : Service() {
     }
 
     private fun teardownServerAndDiscovery() {
+        val serverToStop = synchronized(serverLock) {
+            tearingDown = true
+            isRecoveringServer = false
+            val s = httpServer
+            httpServer = null
+            activeDeviceId = null
+            s
+        }
+        unregisterWifiNetworkCallback()
         unregisterMdnsService()
-        runCatching { httpServer?.stop() }
-        httpServer = null
+        runCatching { serverToStop?.stop() }
         releaseWifiLock()
+        releaseWakeLock()
     }
 
     private fun registerMdnsService(deviceId: String, port: Int) {
-        unregisterMdnsService()
-        val manager = getSystemService(NsdManager::class.java) ?: return
-        nsdManager = manager
+        synchronized(nsdLock) {
+            unregisterMdnsService()
+            val manager = getSystemService(NsdManager::class.java) ?: return
+            nsdManager = manager
 
-        val friendlyName = runCatching {
-            Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
-        }.getOrNull()?.trim().orEmpty().ifEmpty {
-            Build.MODEL.orEmpty().ifEmpty { "Android" }
-        }
-
-        val serviceInfo = NsdServiceInfo().apply {
-            serviceName = "DroidDock-${deviceId.take(8)}"
-            serviceType = "_droiddock._tcp."
-            setPort(port)
-            setAttribute("v", "1")
-            setAttribute("id", deviceId)
-            setAttribute("name", friendlyName.take(40))
-            setAttribute("mfg", Build.MANUFACTURER.orEmpty().take(24))
-            setAttribute("model", Build.MODEL.orEmpty().take(32))
-        }
-
-        val listener = object : NsdManager.RegistrationListener {
-            override fun onServiceRegistered(info: NsdServiceInfo) {
-                CompanionServiceState.update { it.copy(mdnsRegistered = true) }
+            val friendlyName = runCatching {
+                Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+            }.getOrNull()?.trim().orEmpty().ifEmpty {
+                Build.MODEL.orEmpty().ifEmpty { "Android" }
             }
 
-            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                CompanionServiceState.update { it.copy(mdnsRegistered = false) }
+            val serviceInfo = NsdServiceInfo().apply {
+                serviceName = "DroidDock-${deviceId.take(8)}"
+                serviceType = "_droiddock._tcp."
+                setPort(port)
+                setAttribute("v", "1")
+                setAttribute("id", deviceId)
+                setAttribute("name", friendlyName.take(40))
+                setAttribute("mfg", Build.MANUFACTURER.orEmpty().take(24))
+                setAttribute("model", Build.MODEL.orEmpty().take(32))
             }
 
-            override fun onServiceUnregistered(info: NsdServiceInfo) {
-                CompanionServiceState.update { it.copy(mdnsRegistered = false) }
+            val listener = object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(info: NsdServiceInfo) {
+                    synchronized(nsdLock) {
+                        if (nsdListener !== this) return
+                        CompanionServiceState.update { it.copy(mdnsRegistered = true) }
+                    }
+                }
+
+                override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    synchronized(nsdLock) {
+                        if (nsdListener !== this) return
+                        CompanionServiceState.update { it.copy(mdnsRegistered = false) }
+                    }
+                    Log.w(TAG, "NsdManager registration failed: errorCode=$errorCode")
+                }
+
+                override fun onServiceUnregistered(info: NsdServiceInfo) {
+                    synchronized(nsdLock) {
+                        if (nsdListener !== this) return
+                        CompanionServiceState.update { it.copy(mdnsRegistered = false) }
+                    }
+                }
+
+                override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    synchronized(nsdLock) {
+                        if (nsdListener !== this) return
+                        CompanionServiceState.update { it.copy(mdnsRegistered = false) }
+                    }
+                }
             }
 
-            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                CompanionServiceState.update { it.copy(mdnsRegistered = false) }
+            nsdListener = listener
+            runCatching {
+                manager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, listener)
             }
-        }
-
-        nsdListener = listener
-        runCatching {
-            manager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, listener)
         }
     }
 
     private fun unregisterMdnsService() {
-        val listener = nsdListener
-        val manager = nsdManager
-        nsdListener = null
-        if (listener != null && manager != null) {
-            runCatching { manager.unregisterService(listener) }
+        synchronized(nsdLock) {
+            val listener = nsdListener
+            val manager = nsdManager
+            nsdListener = null
+            if (listener != null && manager != null) {
+                runCatching { manager.unregisterService(listener) }
+            }
         }
     }
 
@@ -244,6 +395,82 @@ class CompanionForegroundService : Service() {
             }
         }
         wifiLock = null
+    }
+
+    @Suppress("WakelockTimeout")
+    private fun acquireWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) return
+            val pm = applicationContext.getSystemService(PowerManager::class.java) ?: return
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DroidDock:CompanionCpu").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        }
+        wakeLock = null
+    }
+
+    private fun registerWifiNetworkCallback() {
+        unregisterWifiNetworkCallback()
+        runCatching {
+            val cm = applicationContext.getSystemService(ConnectivityManager::class.java) ?: return
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    handleWifiNetworkUpdated()
+                }
+
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                    handleWifiNetworkUpdated()
+                }
+            }
+            cm.registerNetworkCallback(request, callback)
+            connectivityManager = cm
+            wifiNetworkCallback = callback
+        }
+    }
+
+    private fun unregisterWifiNetworkCallback() {
+        val cb = wifiNetworkCallback
+        val cm = connectivityManager
+        wifiNetworkCallback = null
+        connectivityManager = null
+        if (cb != null && cm != null) {
+            runCatching { cm.unregisterNetworkCallback(cb) }
+        }
+    }
+
+    private fun handleWifiNetworkUpdated() {
+        val (server, devId) = synchronized(serverLock) {
+            if (tearingDown) return
+            httpServer to activeDeviceId
+        }
+        val activeServer = server ?: return
+        if (!activeServer.isAccepting) {
+            handleAcceptLoopStopped(activeServer, IllegalStateException("Wi-Fi 网络切换后监听套接字已关闭"))
+            return
+        }
+        val port = activeServer.listeningPort
+        val id = devId ?: return
+        if (port <= 0) return
+
+        val newIp = AndroidStorageProvider.findLanIPv4Address() ?: return
+        val current = CompanionServiceState.state.value
+        if (newIp != current.lanIp || !current.mdnsRegistered) {
+            CompanionServiceState.update { it.copy(lanIp = newIp) }
+            registerMdnsService(id, port)
+            refreshNotification()
+        }
     }
 
     private fun ensureNotificationChannel() {
@@ -307,6 +534,7 @@ class CompanionForegroundService : Service() {
     }
 
     companion object {
+        private const val TAG = "DroidDockService"
         private const val CHANNEL_ID = "droiddock_companion_service"
         private const val NOTIFICATION_ID = 4201
         private const val ACTION_START = "com.droiddock.companion.action.START"

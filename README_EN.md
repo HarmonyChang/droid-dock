@@ -6,7 +6,7 @@
 
 ![Platform](https://img.shields.io/badge/macOS-14.0%2B%20(Apple%20Silicon)-1D2228?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-6.0-355C7D?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v0.3.0-2B7A58?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v0.4.0-2B7A58?style=flat-square)
 ![Dependencies](https://img.shields.io/badge/Dependencies-Zero%20Third--Party-4A6B53?style=flat-square)
 
 [简体中文](./README.md) | **English**
@@ -36,10 +36,10 @@ DroidDock is a native macOS utility built for Apple Silicon Macs (`Swift 6` + `S
 ### 3. Media Gallery, Video Covers & HD Photo Lightbox
 - **SQLite3 Media Index**: Incremental local indexing built directly on system `SQLite3` C APIs to organize Photos, Videos, and Screenshots.
 - **LIFO Viewport Priority, Concurrent Thumbnails & Video Covers**: Prioritizes currently visible grid cells (LIFO) with **6 concurrent thumbnail slots** when connected via the Android Companion App; falls back via `GetPartialObject` (`128 KB`) for embedded EXIF thumbnails and extracts first-frame covers on demand for remote MP4/MOV/M4V/3GP videos (shown in both Grid and List views).
-- **HD Preview & EXIF Overlay Card**: Double-clicking a photo pauses background thumbnails, loads and pre-decodes the full image with EXIF orientation correction, provides keyboard stepping (`←` / `→`) with 250 ms silent neighbor prefetch, Quick Look (`Space`), and a frosted top-right metadata card (dimensions, camera/lens, focal length, aperture, shutter, ISO, timestamp, color profile, GPS, and path).
+- **Progressive HD Lightbox, Neighbor Prefetch & EXIF Overlay**: Double-clicking a photo pauses background thumbnails, shows a fast companion quick-preview over Wi-Fi while loading and pre-decoding the full-resolution image in the background with EXIF orientation correction, provides keyboard stepping (`←` / `→`) with two-sided 250 ms silent neighbor prefetch, Quick Look (`Space`), and a frosted top-right metadata card (dimensions, camera/lens, focal length, aperture, shutter, ISO, timestamp, color profile, GPS, and path).
 
 ### 4. Tri-Mode Local Wi-Fi Connectivity
-- **Lightweight Android Companion App (`AndroidCompanion`, Recommended · Full Disk & Concurrent Gallery)**: ~3.0 MB native Kotlin + Jetpack Compose companion (Android 10--15 / API 29--35, zero GMS, no Developer Options required). Distributed straight from the Mac wireless pairing sheet via LAN QR code; once paired, tapping the Quick Settings tile reconnects automatically over Bonjour (`_droiddock._tcp.`) with manual IP fallback, Bearer token management, and 6-way concurrent thumbnails.
+- **Lightweight Android Companion App (`AndroidCompanion`, Recommended · Full Disk & Concurrent Gallery)**: ~3.2 MB native Kotlin + Jetpack Compose companion (Android 10--15 / API 29--35, zero GMS, no Developer Options required). Distributed straight from the Mac wireless pairing sheet via LAN QR code; once paired, tapping the Quick Settings tile reconnects automatically over Bonjour (`_droiddock._tcp.`) with manual IP fallback, auto-recovery reconnects, background keepalive guidance, Bearer token management, dual-channel auto-updates (in-app GitHub Releases + 1-click Mac LAN push), and 6-way concurrent thumbnails.
 - **QR Quick Drop Web Server (Zero Mobile App Required)**: Embedded `QuickDropWebServer` lets any Android device scan a QR code with its stock camera to exchange files, photos, or entire folders (streamed as ZIP archives) over the local Wi-Fi without cutting off internet access.
 - **Wireless ADB Full File Management**: Uses Apple `Network.framework` (`_adb-tls-pairing._tcp.` and `_adb-tls-connect._tcp.`) for QR/code pairing and auto-reconnect over Wi-Fi, with one-click setup for Google's official Android `platform-tools` when `adb` is not already installed.
 

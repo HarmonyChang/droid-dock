@@ -53,6 +53,9 @@ data class CompanionDeviceInfoDto(
     val hasAllFilesAccess: Boolean,
     val storages: List<CompanionStorageDto>,
     val status: CompanionStatusDto,
+    val appVersionName: String = "",
+    val appVersionCode: Int = 0,
+    val supportsCompanionUpdate: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("protocolVersion", protocolVersion)
@@ -64,6 +67,24 @@ data class CompanionDeviceInfoDto(
         put("hasAllFilesAccess", hasAllFilesAccess)
         put("storages", JSONArray().apply { storages.forEach { put(it.toJson()) } })
         put("status", status.toJson())
+        if (appVersionName.isNotEmpty()) put("appVersionName", appVersionName)
+        if (appVersionCode > 0) put("appVersionCode", appVersionCode)
+        put("supportsCompanionUpdate", supportsCompanionUpdate)
+    }
+}
+
+data class CompanionUpdateStageResult(
+    val versionName: String,
+    val versionCode: Int,
+    val sha256: String,
+    val sizeBytes: Long,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("ok", true)
+        put("versionName", versionName)
+        put("versionCode", versionCode)
+        put("sha256", sha256)
+        put("sizeBytes", sizeBytes)
     }
 }
 
@@ -108,4 +129,11 @@ interface CompanionDataProvider {
     fun saveUpload(storageId: Long, dir: String, name: String, contentLength: Long, input: InputStream): CompanionNodeDto
     fun makeDirectory(storageId: Long, dir: String, name: String): String
     fun delete(path: String)
+    fun receiveCompanionUpdate(
+        versionName: String,
+        versionCode: Int,
+        expectedSha256: String?,
+        contentLength: Long,
+        input: InputStream,
+    ): CompanionUpdateStageResult = throw CompanionApiException(404, "endpoint_not_found")
 }

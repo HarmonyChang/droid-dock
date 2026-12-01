@@ -29,6 +29,12 @@ struct BrowserContentView: View {
                 }
             }
 
+            if let notice = appState.companionUpdateNotice,
+               appState.deviceManager.currentDevice?.transport == .wifi,
+               appState.effectiveDeviceState == .ready {
+                companionUpdateBanner(notice: notice)
+            }
+
             mainContent
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -530,6 +536,24 @@ struct BrowserContentView: View {
                 .foregroundStyle(palette.secondaryText)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
+            if let hint = appState.companionBackgroundHint {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.warningColor)
+                    Text(hint)
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.primaryText)
+                        .multilineTextAlignment(.leading)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .frame(maxWidth: 460, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(palette.warningColor.opacity(0.12))
+                )
+            }
             HStack(spacing: 10) {
                 Button("重新检测") {
                     Task { await appState.refreshDevices() }
@@ -550,19 +574,25 @@ struct BrowserContentView: View {
     }
 
     private var lockedDeviceView: some View {
-        VStack(spacing: 14) {
+        let isWiFi = appState.deviceManager.currentDevice?.transport == .wifi
+
+        return VStack(spacing: 14) {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(palette.warningColor.opacity(0.14))
                 .frame(width: 72, height: 72)
                 .overlay {
-                    Image(systemName: "lock.iphone")
+                    Image(systemName: isWiFi ? "lock.shield" : "lock.iphone")
                         .font(.system(size: 32, weight: .medium))
                         .foregroundStyle(palette.warningColor)
                 }
-            Text("正在等待手机开放文件访问权限")
+            Text(isWiFi ? "正在等待手机授予文件访问权限" : "正在等待手机开放文件访问权限")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(palette.primaryText)
-            Text("解锁手机并在通知栏 USB 用途中选择「文件传输」后，应用将自动加载；若手机已授权仍未显示，可尝试重新插拔 USB 用途切换。")
+            Text(
+                isWiFi
+                    ? "请在手机端「DroidDock 无线伴侣」中点击授予「所有文件访问权限」（或相册权限），授权完成后应用将自动加载全部照片与文件。"
+                    : "解锁手机并在通知栏 USB 用途中选择「文件传输」后，应用将自动加载；若手机已授权仍未显示，可尝试重新插拔 USB 用途切换。"
+            )
                 .font(.system(size: 13))
                 .foregroundStyle(palette.secondaryText)
                 .multilineTextAlignment(.center)
@@ -608,7 +638,8 @@ struct BrowserContentView: View {
     }
 
     private var connectingView: some View {
-        loadingStateView("正在建立 MTP 会话...")
+        let isWiFi = appState.deviceManager.currentDevice?.transport == .wifi
+        return loadingStateView(isWiFi ? "正在建立无线连接会话…" : "正在建立 MTP 会话...")
     }
 
     private func loadingStateView(_ message: String) -> some View {
@@ -762,6 +793,84 @@ struct BrowserContentView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(tintColor.opacity(0.09))
+    }
+
+    private func companionUpdateBanner(notice: CompanionAppUpdateNotice) -> some View {
+        let sizeText = PathUtils.formatCompactStorage(notice.apkSizeBytes)
+        let currentLabel = notice.currentVersionCode.map { code in
+            let ver = notice.currentVersionName ?? "?"
+            return "v\(ver) (Build \(code))"
+        } ?? "旧版伴生 App"
+        let targetLabel = "v\(notice.targetVersionName) (Build \(notice.targetVersionCode))"
+
+        return HStack(spacing: 10) {
+            Image(systemName: "arrow.down.app.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(palette.accent)
+
+            if notice.supportsDirectPush {
+                switch appState.companionPushState {
+                case .idle:
+                    Text("发现新版手机无线伴侣 \(targetLabel)（当前 \(currentLabel)，\(sizeText)）")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.primaryText)
+                    Spacer()
+                    Button("推送到手机升级") {
+                        appState.pushCompanionUpdateToPhone()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .tint(palette.accent)
+                case .pushing(let progress):
+                    Text("正在局域网推送伴生安装包 \(targetLabel)… \(Int((progress * 100).rounded()))%")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.primaryText)
+                    Spacer()
+                    ProgressView(value: progress)
+                        .frame(width: 110)
+                        .tint(palette.accent)
+                case .pushed(let versionName, let versionCode):
+                    Text("已推送 v\(versionName) (Build \(versionCode)) 至手机，请在手机通知栏或伴生 App 中点击「立即安装」")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.successColor)
+                    Spacer()
+                case .failed(let reason):
+                    Text("推送手机更新失败：\(reason)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(red: 0.78, green: 0.24, blue: 0.24))
+                    Spacer()
+                    Button("重试") {
+                        appState.pushCompanionUpdateToPhone()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .tint(palette.accent)
+                }
+            } else {
+                Text("检测到手机伴生端为 \(currentLabel)，可扫码覆盖安装 \(targetLabel)（\(sizeText)）以支持直推更新")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.primaryText)
+                Spacer()
+                Button("扫码升级") {
+                    appState.showWirelessPairingSheet = true
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .tint(palette.accent)
+            }
+
+            Button {
+                appState.dismissCompanionUpdateNotice()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(palette.secondaryText)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(palette.accentSoft.opacity(0.65))
     }
 
     private func iconName(for node: RemoteNode) -> String {

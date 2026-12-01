@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Darwin
 import Foundation
 import Network
@@ -194,13 +195,71 @@ final class CompanionPairingService {
         return nil
     }
 
-    private static func fileSize(of url: URL?) -> UInt64? {
+    private nonisolated static func fileSize(of url: URL?) -> UInt64? {
         guard let url,
               let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let num = attrs[.size] as? NSNumber else {
             return nil
         }
         return num.uint64Value
+    }
+
+    nonisolated static func resolveBundledCompanionAPKInfo() -> BundledCompanionAPKInfo? {
+        guard let apkURL = resolveCompanionAPKURL(),
+              FileManager.default.fileExists(atPath: apkURL.path) else {
+            return nil
+        }
+        let metaURL = apkURL.deletingLastPathComponent().appendingPathComponent("companion-apk-meta.json")
+        guard FileManager.default.fileExists(atPath: metaURL.path),
+              let metaData = try? Data(contentsOf: metaURL),
+              let decoded = try? JSONDecoder().decode(BundledCompanionAPKMeta.self, from: metaData),
+              decoded.versionCode > 0,
+              !decoded.versionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+
+        let actualSize = fileSize(of: apkURL) ?? 0
+        guard actualSize > 0 else { return nil }
+        if decoded.sizeBytes > 0 && decoded.sizeBytes != actualSize {
+            return nil
+        }
+
+        let resolvedSha: String
+        let trimmedSha = decoded.sha256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let computedSha = computeFileSHA256(at: apkURL)
+        if trimmedSha.count == 64 {
+            if let computedSha, computedSha != trimmedSha {
+                return nil
+            }
+            resolvedSha = trimmedSha
+        } else {
+            guard let computedSha else { return nil }
+            resolvedSha = computedSha
+        }
+
+        let resolvedMeta = BundledCompanionAPKMeta(
+            versionName: decoded.versionName.trimmingCharacters(in: .whitespacesAndNewlines),
+            versionCode: decoded.versionCode,
+            sha256: resolvedSha,
+            sizeBytes: actualSize
+        )
+        return BundledCompanionAPKInfo(apkURL: apkURL, meta: resolvedMeta)
+    }
+
+    private nonisolated static func computeFileSHA256(at url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            return nil
+        }
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            guard let chunk = try? handle.read(upToCount: 256 * 1024), !chunk.isEmpty else {
+                break
+            }
+            hasher.update(data: chunk)
+        }
+        let digest = hasher.finalize()
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 }
 

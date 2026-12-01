@@ -96,6 +96,18 @@ struct ChangelogEntry: Identifiable, Sendable, Equatable {
 
     static let bundledHistory: [ChangelogEntry] = [
         ChangelogEntry(
+            version: "0.4.0",
+            title: "伴生端双通道自动更新、界面重设计、渐进大图预取与无线稳定性加固",
+            releaseDate: "2026-12-01",
+            notes: [
+                "Android 伴生端新增双通道自动更新：支持应用内检查 GitHub Releases 下载并校验系统安装器覆盖安装，同时支持同局域网 Mac 内嵌新版一键直推升级（PUT /v1/companion-update）。",
+                "重设计 Android 伴生端首页排版并修复 ColorOS 开启「允许完全后台行为」后的误报提示，消除顶部更新按钮折行并提供「我已开启」状态持久化。",
+                "新增高清大图渐进式加载与相邻预取：无线查看照片时优先秒出伴生快览图再后台无感切换全尺寸原图，切后台自动恢复设备连接，无线长连接新增服务自愈与 Mac 端快速重连探活。",
+                "修复 macOS Release 版高并发加载缩略图触发 Swift 并发断言闪退（DeviceSlotGate）以及 Android 13--15 仅授「所有文件访问」后相册为空的问题。",
+            ],
+            releaseURL: URL(string: "https://github.com/HarmonyChang/droid-dock/releases/tag/v0.4.0")
+        ),
+        ChangelogEntry(
             version: "0.3.0",
             title: "Android 无线伴生 App、三模式无线连接与 6 路并发相册",
             releaseDate: "2026-11-30",
@@ -223,10 +235,10 @@ final class AppUpdateService {
     ) {
         self.currentVersionString = (currentVersionString?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
             $0.isEmpty ? nil : $0
-        } ?? "0.3.0"
+        } ?? "0.4.0"
         self.currentBuildString = (currentBuildString?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
             $0.isEmpty ? nil : $0
-        } ?? "4"
+        } ?? "10"
         self.userDefaults = userDefaults
         self.dataFetcher = dataFetcher ?? { request in
             try await URLSession.shared.data(for: request)

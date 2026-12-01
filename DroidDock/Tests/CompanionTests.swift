@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import XCTest
@@ -405,6 +406,395 @@ final class CompanionTests: XCTestCase {
     }
 
     @MainActor
+    func testBrowserAutoLoadsMediaAfterCompanionStoragePermissionGranted() async throws {
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CompanionUnlock-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpRoot) }
+
+        let storageID: UInt32 = 1
+        let photo = RemoteNode(
+            id: "1:/DCIM/Camera/IMG_001.jpg",
+            storageID: storageID,
+            path: "/DCIM/Camera/IMG_001.jpg",
+            name: "IMG_001.jpg",
+            isDirectory: false,
+            size: 2048,
+            modified: Date(),
+            kind: .photo
+        )
+        let video = RemoteNode(
+            id: "1:/Movies/VID_002.mp4",
+            storageID: storageID,
+            path: "/Movies/VID_002.mp4",
+            name: "VID_002.mp4",
+            isDirectory: false,
+            size: 8192,
+            modified: Date().addingTimeInterval(-60),
+            kind: .video
+        )
+
+        // 模拟手机尚未授权文件访问时返回空 storages
+        let fake = FakeFileProvider(
+            supportsConcurrentThumbnails: true,
+            storages: [],
+            directories: [
+                storageID: [
+                    "/DCIM/Camera": [photo],
+                    "/Movies": [video],
+                ]
+            ]
+        )
+        let session = DeviceSession(provider: fake)
+        let browser = BrowserModel(
+            mediaIndexStore: MediaIndexStore(databaseURL: tmpRoot.appendingPathComponent("media.sqlite3")),
+            thumbnailPipeline: ThumbnailPipeline(cacheDirectory: tmpRoot.appendingPathComponent("thumbs"))
+        )
+        defer { browser.resetForDisconnectedOrLocked(locked: false) }
+
+        await browser.attachSession(session, deviceID: DeviceID(rawValue: "companion:phone-unlock"))
+        XCTAssertTrue(browser.isDeviceLocked)
+        XCTAssertTrue(browser.storages.isEmpty)
+        XCTAssertTrue(browser.mediaNodes.isEmpty)
+
+        // 模拟用户在手机端点击授予「所有文件访问权限」，Mac 自动轮询应在 3 秒内自动拉回相册
+        await fake.setStorages([
+            StorageInfo(id: storageID, name: "内部共享存储空间", totalBytes: 256_000_000_000, freeBytes: 120_000_000_000)
+        ])
+        try await waitUntil(timeoutSeconds: 3.0) {
+            !browser.isDeviceLocked && browser.mediaNodes.count == 2
+        }
+
+        XCTAssertFalse(browser.isDeviceLocked)
+        XCTAssertEqual(browser.storages.count, 1)
+        XCTAssertEqual(browser.mediaNodes.map(\.name), ["IMG_001.jpg", "VID_002.mp4"])
+    }
+
+    func testCompanionBackendDirectProbesTrustedLastHostWithoutBonjour() async throws {
+        let defaults = try XCTUnwrap(testDefaults)
+        let store = CompanionTrustStore(userDefaults: defaults)
+        let server = MockCompanionServer(expectedToken: "direct-token")
+        try await server.start()
+        defer { server.stop() }
+
+        let trusted = TrustedCompanionDevice(
+            deviceID: "phone-1",
+            name: "OnePlus 13T",
+            manufacturer: "OnePlus",
+            model: "PKX110",
+            androidVersion: "15",
+            authToken: "direct-token",
+            lastHost: "127.0.0.1",
+            lastPort: Int(server.port),
+            pairedAt: Date()
+        )
+        store.save(trusted)
+
+        let backend = CompanionDeviceBackend(trustStore: store)
+        var iterator = backend.events().makeAsyncIterator()
+
+        await backend.refresh()
+
+        var sawAttached = false
+        var sawReady = false
+        while !(sawAttached && sawReady), let event = await iterator.next() {
+            switch event {
+            case .attached(let info):
+                if info.id == CompanionDeviceBackend.wrappedDeviceID(from: "phone-1") {
+                    sawAttached = true
+                }
+            case .stateChanged(let id, .ready):
+                if id == CompanionDeviceBackend.wrappedDeviceID(from: "phone-1") {
+                    sawReady = true
+                }
+            default:
+                break
+            }
+        }
+        XCTAssertTrue(sawAttached)
+        XCTAssertTrue(sawReady)
+    }
+
+    func testCompanionClientTimeoutMapsToTransientError() {
+        let mappedTimeout = CompanionClient.mapNetworkError(URLError(.timedOut))
+        if let deviceError = mappedTimeout as? DeviceError {
+            if case .disconnected = deviceError {
+                XCTFail("单次超时不应直接映射为 .disconnected")
+            }
+        } else {
+            XCTFail("期望返回 DeviceError，实际为 \(mappedTimeout)")
+        }
+
+        let mappedLost = CompanionClient.mapNetworkError(URLError(.cannotConnectToHost))
+        if let deviceError = mappedLost as? DeviceError, case .disconnected = deviceError {
+            // 期望为 .disconnected
+        } else {
+            XCTFail("不可达应映射为 .disconnected，实际为 \(mappedLost)")
+        }
+    }
+
+    func testCompanionClientSendsConnectionCloseAndRetriesTransientConnectionLost() async throws {
+        let server = MockCompanionServer(expectedToken: "retry-token")
+        server.setDropFirstRequestsCount(1)
+        try await server.start()
+        defer { server.stop() }
+
+        let client = CompanionClient(
+            deviceID: "phone-1",
+            host: "127.0.0.1",
+            port: Int(server.port),
+            authToken: "retry-token"
+        )
+        let info = try await client.fetchInfo(timeout: 5)
+        XCTAssertEqual(info.deviceId, "phone-1")
+
+        let headers = server.recordedConnectionHeadersList()
+        XCTAssertGreaterThanOrEqual(headers.count, 2)
+        XCTAssertTrue(headers.allSatisfy { $0.caseInsensitiveCompare("close") == .orderedSame })
+    }
+
+    func testCompanionBackendCoalescesConcurrentRefreshWithNeedsReprobe() async throws {
+        let defaults = try XCTUnwrap(testDefaults)
+        let store = CompanionTrustStore(userDefaults: defaults)
+        let server = MockCompanionServer(expectedToken: "reprobe-token")
+        server.setFailNextInfoRequestsCount(1)
+        server.setInfoDelay(nanoseconds: 250_000_000)
+        try await server.start()
+        defer { server.stop() }
+
+        let trusted = TrustedCompanionDevice(
+            deviceID: "phone-1",
+            name: "OnePlus 13T",
+            manufacturer: "OnePlus",
+            model: "PKX110",
+            androidVersion: "15",
+            authToken: "reprobe-token",
+            lastHost: "127.0.0.1",
+            lastPort: Int(server.port),
+            pairedAt: Date()
+        )
+        store.save(trusted)
+
+        let backend = CompanionDeviceBackend(trustStore: store)
+        var iterator = backend.events().makeAsyncIterator()
+
+        let firstRefresh = Task {
+            await backend.refresh()
+        }
+        try await Self.waitUntilCondition(timeoutSeconds: 2.0) {
+            server.recordedConnectionHeadersList().count >= 1
+        }
+        server.setInfoDelay(nanoseconds: 0)
+        let queuedRefresh = Task {
+            await backend.refresh()
+        }
+
+        await firstRefresh.value
+        await queuedRefresh.value
+
+        XCTAssertGreaterThanOrEqual(server.recordedConnectionHeadersList().count, 2)
+
+        var sawAttached = false
+        var sawReady = false
+        while !(sawAttached && sawReady), let event = await iterator.next() {
+            switch event {
+            case .attached(let info):
+                if info.id == CompanionDeviceBackend.wrappedDeviceID(from: "phone-1") {
+                    sawAttached = true
+                }
+            case .stateChanged(let id, .ready):
+                if id == CompanionDeviceBackend.wrappedDeviceID(from: "phone-1") {
+                    sawReady = true
+                }
+            default:
+                break
+            }
+        }
+        XCTAssertTrue(sawAttached)
+        XCTAssertTrue(sawReady)
+    }
+
+    func testCompanionClientPushUpdateStreamsApkWithMetadataHeaders() async throws {
+        let server = MockCompanionServer(expectedToken: "push-token")
+        try await server.start()
+        defer { server.stop() }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CompanionPushTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let apkURL = tmpDir.appendingPathComponent("DroidDock-Companion.apk")
+        let apkPayload = Data((0..<80_000).map { UInt8(($0 * 13 + 7) % 251) })
+        try apkPayload.write(to: apkURL)
+        let shaHex = SHA256.hash(data: apkPayload).map { String(format: "%02x", $0) }.joined()
+        let meta = BundledCompanionAPKMeta(
+            versionName: "0.3.2",
+            versionCode: 8,
+            sha256: shaHex,
+            sizeBytes: UInt64(apkPayload.count)
+        )
+
+        let client = CompanionClient(
+            deviceID: "phone-1",
+            host: "127.0.0.1",
+            port: Int(server.port),
+            authToken: "push-token"
+        )
+        nonisolated(unsafe) var maxProgress: UInt64 = 0
+        let staged = try await client.pushCompanionUpdate(apkURL: apkURL, meta: meta) { sent in
+            maxProgress = max(maxProgress, sent)
+        }
+        XCTAssertTrue(staged.ok)
+        XCTAssertEqual(staged.versionName, "0.3.2")
+        XCTAssertEqual(staged.versionCode, 8)
+        XCTAssertEqual(staged.sha256, shaHex)
+        XCTAssertEqual(staged.sizeBytes, UInt64(apkPayload.count))
+        XCTAssertEqual(maxProgress, UInt64(apkPayload.count))
+        XCTAssertEqual(server.uploadedCompanionUpdateData(), apkPayload)
+
+        let headers = server.recordedCompanionUpdateHeadersSnapshot()
+        XCTAssertEqual(headers["authorization"], "Bearer push-token")
+        XCTAssertEqual(headers["connection"]?.lowercased(), "close")
+        XCTAssertEqual(headers["x-apk-version-name"], "0.3.2")
+        XCTAssertEqual(headers["x-apk-version-code"], "8")
+        XCTAssertEqual(headers["x-apk-sha256"], shaHex)
+    }
+
+    func testCompanionBackendDetectsDirectPushAndLegacyCompanionUpdates() async throws {
+        let defaults = try XCTUnwrap(testDefaults)
+        let store = CompanionTrustStore(userDefaults: defaults)
+        let server = MockCompanionServer(expectedToken: "ver-token")
+        try await server.start()
+        defer { server.stop() }
+
+        let devID = CompanionDeviceBackend.wrappedDeviceID(from: "phone-1")
+        let trusted = TrustedCompanionDevice(
+            deviceID: "phone-1",
+            name: "OnePlus 13T",
+            manufacturer: "OnePlus",
+            model: "PKX110",
+            androidVersion: "15",
+            authToken: "ver-token",
+            lastHost: "127.0.0.1",
+            lastPort: Int(server.port),
+            pairedAt: Date()
+        )
+        store.save(trusted)
+
+        let tmpAPK = FileManager.default.temporaryDirectory.appendingPathComponent("Dummy-\(UUID().uuidString).apk")
+        try Data([0x50, 0x4B, 0x03, 0x04]).write(to: tmpAPK)
+        defer { try? FileManager.default.removeItem(at: tmpAPK) }
+        let bundledNew = BundledCompanionAPKInfo(
+            apkURL: tmpAPK,
+            meta: BundledCompanionAPKMeta(
+                versionName: "0.3.2",
+                versionCode: 8,
+                sha256: String(repeating: "a", count: 64),
+                sizeBytes: 4
+            )
+        )
+
+        // 1. 新版伴生端上报较低 versionCode 且 supportsCompanionUpdate == true -> 支持直推升级
+        server.setMockAppVersion(name: "0.3.1", code: 6, supportsUpdate: true)
+        let backend = CompanionDeviceBackend(trustStore: store)
+        var iterator = backend.events().makeAsyncIterator()
+        try await backend.connectTrustedDevice(trusted)
+        while let ev = await iterator.next() {
+            if case .stateChanged(_, .ready) = ev { break }
+        }
+        let directNotice = backend.checkAvailableCompanionUpdate(for: devID, bundledAPK: bundledNew)
+        XCTAssertEqual(directNotice?.targetVersionCode, 8)
+        XCTAssertEqual(directNotice?.currentVersionCode, 6)
+        XCTAssertEqual(directNotice?.supportsDirectPush, true)
+
+        // 2. 手机已升级至同版本后不再提示
+        server.setMockAppVersion(name: "0.3.2", code: 8, supportsUpdate: true)
+        try await backend.connectTrustedDevice(trusted)
+        let upToDateNotice = backend.checkAvailableCompanionUpdate(for: devID, bundledAPK: bundledNew)
+        XCTAssertNil(upToDateNotice)
+
+        // 3. 旧版伴生端未上报版本字段 -> 回退扫码升级提示 (supportsDirectPush == false)
+        server.setMockAppVersion(name: nil, code: nil, supportsUpdate: nil)
+        try await backend.connectTrustedDevice(trusted)
+        let legacyNotice = backend.checkAvailableCompanionUpdate(for: devID, bundledAPK: bundledNew)
+        XCTAssertNotNil(legacyNotice)
+        XCTAssertEqual(legacyNotice?.supportsDirectPush, false)
+    }
+
+    @MainActor
+    func testAppStateReattachesBrowserWhenSessionReplacesWithSameReadyState() async throws {
+        let defaults = try XCTUnwrap(testDefaults)
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AppStateReattach-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpRoot) }
+
+        let devID = DeviceID(rawValue: "companion:reattach-phone")
+        let photo = RemoteNode(
+            id: "1:/DCIM/Camera/IMG_REATTACH.jpg",
+            storageID: 1,
+            path: "/DCIM/Camera/IMG_REATTACH.jpg",
+            name: "IMG_REATTACH.jpg",
+            isDirectory: false,
+            size: 4096,
+            modified: Date(),
+            kind: .photo
+        )
+        let fakeProvider = FakeFileProvider(
+            supportsConcurrentThumbnails: true,
+            storages: [StorageInfo(id: 1, name: "内部共享存储空间", totalBytes: 128_000_000_000, freeBytes: 64_000_000_000)],
+            directories: [1: ["/DCIM/Camera": [photo]]]
+        )
+        let fakeBackend = FakeDeviceBackend()
+        fakeBackend.register(provider: fakeProvider, for: devID)
+
+        let browser = BrowserModel(
+            mediaIndexStore: MediaIndexStore(databaseURL: tmpRoot.appendingPathComponent("media.sqlite3")),
+            thumbnailPipeline: ThumbnailPipeline(cacheDirectory: tmpRoot.appendingPathComponent("thumbs"))
+        )
+        let trustStore = CompanionTrustStore(userDefaults: defaults)
+        let appState = AppState(
+            deviceManager: DeviceManager(backend: fakeBackend),
+            browser: browser,
+            companionTrustStore: trustStore
+        )
+        appState.start()
+        defer { appState.stop() }
+
+        let info = DeviceInfo(
+            id: devID,
+            name: "OnePlus 13T（无线伴侣）",
+            manufacturer: "OnePlus",
+            model: "PKX110",
+            serialNumber: "127.0.0.1:18492",
+            transport: .wifi
+        )
+        fakeBackend.emit(.attached(info))
+        fakeBackend.emit(.stateChanged(devID, .ready))
+
+        try await waitUntil(timeoutSeconds: 2.0) {
+            appState.browser.hasActiveSession && appState.browser.mediaNodes.count == 1
+        }
+        XCTAssertTrue(appState.browser.hasActiveSession)
+        XCTAssertEqual(appState.browser.mediaNodes.map(\.name), ["IMG_REATTACH.jpg"])
+
+        // 模拟后台瞬时断连清空了 BrowserModel 会话，而设备随后以同样 (devID, .ready) 生成新 DeviceSession 恢复
+        appState.browser.resetForDisconnectedOrLocked(locked: false)
+        XCTAssertFalse(appState.browser.hasActiveSession)
+        XCTAssertTrue(appState.browser.mediaNodes.isEmpty)
+
+        fakeBackend.emit(.stateChanged(devID, .ready))
+        try await waitUntil(timeoutSeconds: 2.0) {
+            appState.browser.hasActiveSession && appState.browser.mediaNodes.count == 1
+        }
+        await appState.syncWithCurrentDeviceIfNeeded()
+
+        XCTAssertTrue(appState.browser.hasActiveSession)
+        XCTAssertEqual(appState.browser.mediaNodes.map(\.name), ["IMG_REATTACH.jpg"])
+    }
+
+    @MainActor
     private func waitUntil(timeoutSeconds: TimeInterval = 2.0, _ condition: @MainActor () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeoutSeconds)
         while !condition() && Date() < deadline {
@@ -487,6 +877,15 @@ private final class MockCompanionServer: @unchecked Sendable {
     private var handlers: [UUID: MockCompanionConn] = [:]
     private(set) var uploadedFiles: [String: Data] = [:]
     private(set) var createdDirs: Set<String> = []
+    private var dropFirstRequestsCount = 0
+    private var failNextInfoRequestsCount = 0
+    private var infoDelayNs: UInt64 = 0
+    private var recordedConnectionHeaders: [String] = []
+    private var mockAppVersionName: String? = "0.3.1"
+    private var mockAppVersionCode: Int? = 7
+    private var mockSupportsCompanionUpdate: Bool? = true
+    private var companionUpdateData: Data?
+    private var companionUpdateHeaders: [String: String] = [:]
 
     var expectedToken: String {
         lock.withLock { expectedTokenStorage }
@@ -506,6 +905,73 @@ private final class MockCompanionServer: @unchecked Sendable {
 
     func markSlowDownloadStarted() {
         lock.withLock { slowDownloadFlag = true }
+    }
+
+    func setDropFirstRequestsCount(_ count: Int) {
+        lock.withLock { dropFirstRequestsCount = count }
+    }
+
+    func setFailNextInfoRequestsCount(_ count: Int) {
+        lock.withLock { failNextInfoRequestsCount = count }
+    }
+
+    func setInfoDelay(nanoseconds: UInt64) {
+        lock.withLock { infoDelayNs = nanoseconds }
+    }
+
+    func recordConnectionHeader(_ value: String?) {
+        lock.withLock {
+            recordedConnectionHeaders.append(value ?? "")
+        }
+    }
+
+    func recordedConnectionHeadersList() -> [String] {
+        lock.withLock { recordedConnectionHeaders }
+    }
+
+    func consumeShouldDropRequest() -> Bool {
+        lock.withLock {
+            guard dropFirstRequestsCount > 0 else { return false }
+            dropFirstRequestsCount -= 1
+            return true
+        }
+    }
+
+    func consumeInfoBehavior() -> (shouldFail: Bool, delayNs: UInt64) {
+        lock.withLock {
+            let fail = failNextInfoRequestsCount > 0
+            if fail {
+                failNextInfoRequestsCount -= 1
+            }
+            return (fail, infoDelayNs)
+        }
+    }
+
+    func setMockAppVersion(name: String?, code: Int?, supportsUpdate: Bool?) {
+        lock.withLock {
+            mockAppVersionName = name
+            mockAppVersionCode = code
+            mockSupportsCompanionUpdate = supportsUpdate
+        }
+    }
+
+    func mockAppVersionFields() -> (name: String?, code: Int?, supportsUpdate: Bool?) {
+        lock.withLock { (mockAppVersionName, mockAppVersionCode, mockSupportsCompanionUpdate) }
+    }
+
+    func recordCompanionUpdate(data: Data, headers: [String: String]) {
+        lock.withLock {
+            companionUpdateData = data
+            companionUpdateHeaders = headers
+        }
+    }
+
+    func uploadedCompanionUpdateData() -> Data? {
+        lock.withLock { companionUpdateData }
+    }
+
+    func recordedCompanionUpdateHeadersSnapshot() -> [String: String] {
+        lock.withLock { companionUpdateHeaders }
     }
 
     func start() async throws {
@@ -644,6 +1110,11 @@ private final class MockCompanionConn: @unchecked Sendable {
 
     private func handle(body: Data) {
         guard let server else { close(); return }
+        server.recordConnectionHeader(headers["connection"])
+        if server.consumeShouldDropRequest() {
+            close()
+            return
+        }
         let auth = headers["authorization"] ?? ""
         guard auth == "Bearer \(server.expectedToken)" else {
             sendJSON(status: "401 Unauthorized", obj: ["error": "unauthorized"])
@@ -657,7 +1128,16 @@ private final class MockCompanionConn: @unchecked Sendable {
 
         switch (method, comps.path) {
         case ("GET", "/v1/info"):
-            sendJSON(status: "200 OK", obj: [
+            let behavior = server.consumeInfoBehavior()
+            if behavior.delayNs > 0 {
+                Thread.sleep(forTimeInterval: Double(behavior.delayNs) / 1_000_000_000.0)
+            }
+            if behavior.shouldFail {
+                sendJSON(status: "503 Service Unavailable", obj: ["error": "temporarily_unavailable"])
+                return
+            }
+            let ver = server.mockAppVersionFields()
+            var infoObj: [String: Any] = [
                 "protocolVersion": 1,
                 "deviceId": "phone-1",
                 "name": "OnePlus 13T",
@@ -682,7 +1162,11 @@ private final class MockCompanionConn: @unchecked Sendable {
                     "connectionDetail": "伴生 App · Wi-Fi",
                     "updatedAtMs": 1_760_000_000_000,
                 ],
-            ])
+            ]
+            if let vName = ver.name { infoObj["appVersionName"] = vName }
+            if let vCode = ver.code { infoObj["appVersionCode"] = vCode }
+            if let supports = ver.supportsUpdate { infoObj["supportsCompanionUpdate"] = supports }
+            sendJSON(status: "200 OK", obj: infoObj)
 
         case ("GET", "/v1/list"):
             sendJSON(status: "200 OK", obj: [
@@ -764,6 +1248,19 @@ private final class MockCompanionConn: @unchecked Sendable {
                 server.recordMkdir(path: PathUtils.join(dir, name))
             }
             sendJSON(status: "201 Created", obj: ["ok": true])
+
+        case ("PUT", "/v1/companion-update"):
+            server.recordCompanionUpdate(data: body, headers: headers)
+            let vName = headers["x-apk-version-name"] ?? "0.3.1"
+            let vCode = Int(headers["x-apk-version-code"] ?? "0") ?? 0
+            let sha = headers["x-apk-sha256"] ?? ""
+            sendJSON(status: "200 OK", obj: [
+                "ok": true,
+                "versionName": vName,
+                "versionCode": vCode,
+                "sha256": sha,
+                "sizeBytes": body.count,
+            ])
 
         case ("DELETE", "/v1/file"):
             if let path = query["path"] {

@@ -119,6 +119,7 @@ protocol FileProvider: Sendable {
     func list(dir: String, storage: UInt32) async throws -> [RemoteNode]
     func listMedia(storage: UInt32, limit: Int) async throws -> [RemoteNode]
     func thumbnail(for node: RemoteNode) async throws -> Data?
+    func previewImage(for node: RemoteNode, maxPixelSize: Int) async throws -> Data?
     func download(_ node: RemoteNode, to url: URL, progress: @Sendable (UInt64) -> Void) async throws
     func upload(from url: URL, toDir: String, remoteName: String?, storage: UInt32, progress: @Sendable (UInt64) -> Void) async throws -> RemoteNode
     func delete(_ node: RemoteNode) async throws
@@ -137,6 +138,10 @@ extension FileProvider {
     }
 
     func readPartial(_ node: RemoteNode, offset: UInt64, length: Int) async throws -> Data? {
+        nil
+    }
+
+    func previewImage(for node: RemoteNode, maxPixelSize: Int) async throws -> Data? {
         nil
     }
 
