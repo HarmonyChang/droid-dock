@@ -794,6 +794,23 @@ final class CompanionTests: XCTestCase {
         XCTAssertEqual(appState.browser.mediaNodes.map(\.name), ["IMG_REATTACH.jpg"])
     }
 
+    func testCompanionPairingDownloadFilenameIncludesVersionAndBuild() {
+        let meta = BundledCompanionAPKMeta(
+            versionName: "0.4.0",
+            versionCode: 10,
+            sha256: String(repeating: "a", count: 64),
+            sizeBytes: 3_324_798
+        )
+        XCTAssertEqual(
+            CompanionPairingService.downloadAPKFilename(for: meta),
+            "DroidDock-Companion-v0.4.0-b10.apk"
+        )
+        XCTAssertEqual(
+            CompanionPairingService.downloadAPKFilename(for: nil),
+            "DroidDock-Companion.apk"
+        )
+    }
+
     @MainActor
     private func waitUntil(timeoutSeconds: TimeInterval = 2.0, _ condition: @MainActor () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeoutSeconds)

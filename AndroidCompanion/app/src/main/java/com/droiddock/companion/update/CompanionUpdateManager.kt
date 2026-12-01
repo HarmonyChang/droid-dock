@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -178,7 +179,7 @@ object CompanionUpdateManager {
     private const val PREFS_NAME = "droiddock_companion_update"
     private const val KEY_LAST_CHECKED_MS = "last_checked_ms"
     private const val UPDATES_SUBDIR = "updates"
-    private const val PENDING_APK_FILENAME = "DroidDock-Companion-pending.apk"
+    private const val STAGED_APK_PREFIX = "DroidDock-Companion-"
     private const val MAX_APK_SIZE_BYTES = 134_217_728L
 
     private val hexDigestRegex = Regex("\\b([0-9a-fA-F]{64})\\b")
@@ -300,30 +301,90 @@ object CompanionUpdateManager {
         return hexDigestRegex.find(genericApkLine)?.groupValues?.getOrNull(1)?.lowercase()
     }
 
+    internal fun buildStagedApkFilename(
+        source: UpdateSource,
+        versionName: String,
+        versionCode: Int,
+        sha256Hex: String,
+        timestampMs: Long = System.currentTimeMillis(),
+    ): String {
+        val sourceTag = if (source == UpdateSource.GITHUB) "gh" else "lan"
+        val safeVer = versionName.trim().replace(Regex("[^0-9A-Za-z._-]"), "_").ifEmpty { "unknown" }
+        val shortSha = sha256Hex.trim().lowercase().take(8).ifEmpty { "nohash" }
+        return "${STAGED_APK_PREFIX}${sourceTag}-v${safeVer}-b${versionCode}-${shortSha}-${timestampMs}.apk"
+    }
+
+    internal fun inferSourceFromFilename(filename: String): UpdateSource {
+        return if (filename.contains("-gh-")) UpdateSource.GITHUB else UpdateSource.LAN_MAC
+    }
+
+    internal fun cleanupOtherStagedApks(updatesDir: File, keepFile: File?) {
+        val keepPath = keepFile?.absolutePath
+        updatesDir.listFiles()?.forEach { child ->
+            if (child.isFile &&
+                child.name.startsWith(STAGED_APK_PREFIX) &&
+                child.name.endsWith(".apk") &&
+                child.absolutePath != keepPath
+            ) {
+                runCatching { child.delete() }
+            }
+        }
+    }
+
     fun clearStagedUpdateIfObsolete(context: Context) {
         val appContext = context.applicationContext
-        val pendingFile = pendingApkFile(appContext)
-        if (!pendingFile.exists()) {
+        val updatesDir = File(appContext.cacheDir, UPDATES_SUBDIR)
+        if (!updatesDir.exists()) {
             if (_state.value is CompanionUpdateState.ReadyToInstall) {
                 _state.value = CompanionUpdateState.Idle
             }
             return
         }
-        val parsed = parsePackageArchiveInfo(appContext, pendingFile.absolutePath)
-        if (parsed == null || parsed.first != appContext.packageName || parsed.second <= BuildConfig.VERSION_CODE) {
-            runCatching { pendingFile.delete() }
+
+        val candidates = updatesDir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith(STAGED_APK_PREFIX) && it.name.endsWith(".apk") }
+            .orEmpty()
+        if (candidates.isEmpty()) {
             if (_state.value is CompanionUpdateState.ReadyToInstall) {
                 _state.value = CompanionUpdateState.Idle
             }
             return
         }
+
+        val validCandidates = ArrayList<Pair<File, Triple<String, Int, String>>>()
+        for (file in candidates) {
+            val parsed = parsePackageArchiveInfo(appContext, file.absolutePath)
+            if (parsed == null || parsed.first != appContext.packageName || parsed.second <= BuildConfig.VERSION_CODE) {
+                runCatching { file.delete() }
+            } else {
+                validCandidates.add(file to parsed)
+            }
+        }
+
+        if (validCandidates.isEmpty()) {
+            if (_state.value is CompanionUpdateState.ReadyToInstall) {
+                _state.value = CompanionUpdateState.Idle
+            }
+            return
+        }
+
+        val best = validCandidates.maxWith(
+            compareBy<Pair<File, Triple<String, Int, String>>>({ it.second.second }, { it.first.lastModified() }),
+        )
+        cleanupOtherStagedApks(updatesDir, keepFile = best.first)
+
         if (_state.value is CompanionUpdateState.Idle) {
+            val source = inferSourceFromFilename(best.first.name)
             _state.value = CompanionUpdateState.ReadyToInstall(
-                apkPath = pendingFile.absolutePath,
-                versionName = parsed.third.ifEmpty { BuildConfig.VERSION_NAME },
-                versionCode = parsed.second,
-                source = UpdateSource.LAN_MAC,
-                releaseNotes = "已就绪待安装的新版伴生安装包",
+                apkPath = best.first.absolutePath,
+                versionName = best.second.third.ifEmpty { BuildConfig.VERSION_NAME },
+                versionCode = best.second.second,
+                source = source,
+                releaseNotes = if (source == UpdateSource.GITHUB) {
+                    "已下载并校验待安装的新版伴生安装包"
+                } else {
+                    "已就绪待安装的新版伴生安装包"
+                },
             )
         }
     }
@@ -420,7 +481,6 @@ object CompanionUpdateManager {
 
         val updatesDir = File(appContext.cacheDir, UPDATES_SUBDIR).apply { mkdirs() }
         val partFile = File(updatesDir, "DroidDock-Companion-github.apk.part")
-        val targetFile = pendingApkFile(appContext)
         _state.value = CompanionUpdateState.Downloading(
             versionName = release.versionName,
             progress = 0f,
@@ -458,11 +518,29 @@ object CompanionUpdateManager {
                     _state.value = CompanionUpdateState.Error("下载的文件不是有效的 DroidDock 伴生安装包")
                     return@withContext
                 }
+                if (parsed.second <= BuildConfig.VERSION_CODE) {
+                    runCatching { partFile.delete() }
+                    _state.value = CompanionUpdateState.Error(
+                        "下载的安装包构建号（Build ${parsed.second}）不高于当前版本（Build ${BuildConfig.VERSION_CODE}）",
+                    )
+                    return@withContext
+                }
 
+                val resolvedVersionName = parsed.third.ifEmpty { release.versionName }
+                val targetFile = File(
+                    updatesDir,
+                    buildStagedApkFilename(
+                        source = UpdateSource.GITHUB,
+                        versionName = resolvedVersionName,
+                        versionCode = parsed.second,
+                        sha256Hex = computedSha,
+                    ),
+                )
                 moveFileAtomically(partFile, targetFile)
+                cleanupOtherStagedApks(updatesDir, keepFile = targetFile)
                 _state.value = CompanionUpdateState.ReadyToInstall(
                     apkPath = targetFile.absolutePath,
-                    versionName = parsed.third.ifEmpty { release.versionName },
+                    versionName = resolvedVersionName,
                     versionCode = parsed.second,
                     source = UpdateSource.GITHUB,
                     releaseNotes = release.releaseNotes.ifEmpty { null },
@@ -488,7 +566,6 @@ object CompanionUpdateManager {
         val appContext = context.applicationContext
         val updatesDir = File(appContext.cacheDir, UPDATES_SUBDIR).apply { mkdirs() }
         val partFile = File(updatesDir, "DroidDock-Companion-lan.apk.part")
-        val targetFile = pendingApkFile(appContext)
         runCatching { partFile.delete() }
 
         val computedSha = try {
@@ -532,7 +609,17 @@ object CompanionUpdateManager {
 
         val resolvedVersionCode = if (parsed.second > 0) parsed.second else versionCode
         val resolvedVersionName = parsed.third.ifEmpty { versionName.ifEmpty { BuildConfig.VERSION_NAME } }
+        val targetFile = File(
+            updatesDir,
+            buildStagedApkFilename(
+                source = UpdateSource.LAN_MAC,
+                versionName = resolvedVersionName,
+                versionCode = resolvedVersionCode,
+                sha256Hex = computedSha,
+            ),
+        )
         moveFileAtomically(partFile, targetFile)
+        cleanupOtherStagedApks(updatesDir, keepFile = targetFile)
 
         _state.value = CompanionUpdateState.ReadyToInstall(
             apkPath = targetFile.absolutePath,
@@ -578,6 +665,7 @@ object CompanionUpdateManager {
             )
             val installIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(apkUri, "application/vnd.android.package-archive")
+                clipData = ClipData.newRawUri("", apkUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(installIntent)
@@ -591,11 +679,6 @@ object CompanionUpdateManager {
     fun openGitHubReleasesInBrowser(context: Context, url: String = GITHUB_RELEASES_PAGE) {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }
-    }
-
-    private fun pendingApkFile(context: Context): File {
-        val dir = File(context.cacheDir, UPDATES_SUBDIR).apply { mkdirs() }
-        return File(dir, PENDING_APK_FILENAME)
     }
 
     private fun resolveExpectedSha256(release: CompanionRemoteRelease): String? {

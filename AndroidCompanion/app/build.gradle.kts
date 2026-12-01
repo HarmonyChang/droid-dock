@@ -17,8 +17,8 @@ android {
         applicationId = "com.droiddock.companion"
         minSdk = 29
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.4.0"
+        versionCode = 12
+        versionName = "0.4.1"
     }
 
     signingConfigs {

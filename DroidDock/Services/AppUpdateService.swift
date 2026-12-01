@@ -96,6 +96,17 @@ struct ChangelogEntry: Identifiable, Sendable, Equatable {
 
     static let bundledHistory: [ChangelogEntry] = [
         ChangelogEntry(
+            version: "0.4.1",
+            title: "修复 ColorOS 应用内更新缓存循环并统一 Android 图标样式",
+            releaseDate: "2026-12-01",
+            notes: [
+                "修复 ColorOS / OnePlus 设备上应用内更新复用固定暂存文件名导致系统安装器命中旧包缓存并循环提示升级的问题，改为带来源、版本号、构建号、SHA-256 与时间戳的唯一暂存文件名并自动清理历史旧包；同步补充防降级校验与 ClipData URI 授权。",
+                "Mac 端局域网扫码下载通道新增版本化文件名（DroidDock-Companion-v<ver>-b<code>.apk）与 Cache-Control: no-store 防缓存响应头。",
+                "统一 Android 伴生端桌面自适应图标与首页顶部品牌 Logo 为 macOS 端同款「黛蓝宋锦 Dock + 翡翠屏手机 + 琥珀双向传输徽标」矢量样式。",
+            ],
+            releaseURL: URL(string: "https://github.com/HarmonyChang/droid-dock/releases/tag/v0.4.1")
+        ),
+        ChangelogEntry(
             version: "0.4.0",
             title: "伴生端双通道自动更新、界面重设计、渐进大图预取与无线稳定性加固",
             releaseDate: "2026-12-01",
@@ -235,10 +246,10 @@ final class AppUpdateService {
     ) {
         self.currentVersionString = (currentVersionString?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
             $0.isEmpty ? nil : $0
-        } ?? "0.4.0"
+        } ?? "0.4.1"
         self.currentBuildString = (currentBuildString?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
             $0.isEmpty ? nil : $0
-        } ?? "10"
+        } ?? "13"
         self.userDefaults = userDefaults
         self.dataFetcher = dataFetcher ?? { request in
             try await URLSession.shared.data(for: request)

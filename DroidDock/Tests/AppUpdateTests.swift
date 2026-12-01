@@ -107,23 +107,23 @@ final class AppUpdateTests: XCTestCase {
 
         let json: [[String: Any]] = [
             [
-                "tag_name": "v0.4.0",
+                "tag_name": "v0.4.1",
                 "draft": false,
                 "prerelease": false,
-                "name": "v0.4.0",
+                "name": "v0.4.1",
                 "published_at": "2026-12-01T00:00:00Z",
-                "body": "- 稳定性修复",
-                "html_url": "https://github.com/HarmonyChang/droid-dock/releases/tag/v0.4.0",
+                "body": "- 修复更新缓存与统一图标",
+                "html_url": "https://github.com/HarmonyChang/droid-dock/releases/tag/v0.4.1",
                 "assets": [
-                    ["name": "DroidDock-0.4.0-arm64.dmg", "browser_download_url": "https://example.com/0.4.0.dmg", "size": 2_800_000],
+                    ["name": "DroidDock-0.4.1-arm64.dmg", "browser_download_url": "https://example.com/0.4.1.dmg", "size": 2_800_000],
                 ],
             ],
         ]
         let payloadData = try JSONSerialization.data(withJSONObject: json)
 
         let service = AppUpdateService(
-            currentVersionString: "0.3.0",
-            currentBuildString: "4",
+            currentVersionString: "0.4.0",
+            currentBuildString: "10",
             userDefaults: testDefaults
         ) { request in
             let response = HTTPURLResponse(
@@ -137,12 +137,13 @@ final class AppUpdateTests: XCTestCase {
 
         await service.checkForUpdates(userInitiated: true)
         if case .available(let release) = service.state {
-            XCTAssertEqual(release.versionString, "0.4.0")
+            XCTAssertEqual(release.versionString, "0.4.1")
         } else {
             XCTFail("期望状态为 .available，实际为 \(service.state)")
         }
         XCTAssertTrue(service.shouldHighlightUpdate)
-        XCTAssertEqual(service.mergedChangelog.first?.version, "0.4.0")
+        XCTAssertEqual(service.mergedChangelog.first?.version, "0.4.1")
+        XCTAssertTrue(service.mergedChangelog.contains { $0.version == "0.4.0" })
         XCTAssertTrue(service.mergedChangelog.contains { $0.version == "0.3.0" })
         XCTAssertTrue(service.mergedChangelog.contains { $0.version == "0.2.1" })
         XCTAssertTrue(service.mergedChangelog.contains { $0.version == "0.2.0" })
@@ -159,10 +160,10 @@ final class AppUpdateTests: XCTestCase {
             XCTFail("传输过程中升级应被阻止并返回错误")
         }
 
-        // 仓库尚无 Release（HTTP 404）时优雅回到最新状态，并保留内置 0.4.0 变更记录
+        // 仓库尚无 Release（HTTP 404）时优雅回到最新状态，并保留内置 0.4.1 变更记录
         let notFoundService = AppUpdateService(
-            currentVersionString: "0.4.0",
-            currentBuildString: "10",
+            currentVersionString: "0.4.1",
+            currentBuildString: "13",
             userDefaults: testDefaults
         ) { request in
             let response = HTTPURLResponse(
@@ -174,8 +175,8 @@ final class AppUpdateTests: XCTestCase {
             return (Data(), response)
         }
         await notFoundService.checkForUpdates(userInitiated: true)
-        XCTAssertEqual(notFoundService.state, .upToDate(latestVersion: "0.4.0"))
-        XCTAssertTrue(notFoundService.mergedChangelog.contains { $0.version == "0.4.0" })
+        XCTAssertEqual(notFoundService.state, .upToDate(latestVersion: "0.4.1"))
+        XCTAssertTrue(notFoundService.mergedChangelog.contains { $0.version == "0.4.1" })
     }
 
     func testBuildInstallScriptContainsRollbackAndRelaunch() {

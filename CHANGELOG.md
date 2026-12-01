@@ -2,6 +2,13 @@
 
 本文件记录 DroidDock 的正式发布版本与主要功能变更，与应用内「版本记录与自动升级」页面保持同步。
 
+## [0.4.1] - 2026-12-01
+
+### 问题修复与优化
+- **修复 ColorOS / OnePlus 应用内更新旧包缓存循环**：将 [CompanionUpdateManager](AndroidCompanion/app/src/main/java/com/droiddock/companion/update/CompanionUpdateManager.kt) 的固定暂存文件名替换为包含更新来源、版本号、构建号、SHA-256 与时间戳的唯一文件名，并在安装就绪前自动清理遗留旧暂存包；同步增加防同版本/降级检查与 `ClipData` URI 权限传递。
+- **Mac 扫码下载版本化防缓存文件名**：[CompanionPairingService](DroidDock/Device/Companion/CompanionPairingService.swift) 为 `/download/DroidDock-Companion.apk` 返回带版本号与构建号的 `Content-Disposition` 文件名（`DroidDock-Companion-v<ver>-b<code>.apk`）及 `Cache-Control: no-store`。
+- **统一 Android 伴生端与 macOS 同款 Logo**：参照 [BrandLogoView](DroidDock/UI/BrandLogoView.swift) 比例与配色绘制自适应图标 [ic_launcher_background](AndroidCompanion/app/src/main/res/drawable/ic_launcher_background.xml) / [ic_launcher_foreground](AndroidCompanion/app/src/main/res/drawable/ic_launcher_foreground.xml) 与首页品牌标 [ic_brand_logo](AndroidCompanion/app/src/main/res/drawable/ic_brand_logo.xml) ，双端视觉完全统一。
+
 ## [0.4.0] - 2026-12-01
 
 ### 新增功能

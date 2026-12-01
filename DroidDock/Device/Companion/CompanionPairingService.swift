@@ -246,6 +246,19 @@ final class CompanionPairingService {
         return BundledCompanionAPKInfo(apkURL: apkURL, meta: resolvedMeta)
     }
 
+    nonisolated static func downloadAPKFilename(for meta: BundledCompanionAPKMeta?) -> String {
+        guard let meta else {
+            return "DroidDock-Companion.apk"
+        }
+        let allowed = CharacterSet(charactersIn: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._-")
+        let cleaned = meta.versionName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .unicodeScalars
+            .map { allowed.contains($0) ? Character($0) : "_" }
+        let safeVer = String(cleaned).isEmpty ? "unknown" : String(cleaned)
+        return "DroidDock-Companion-v\(safeVer)-b\(meta.versionCode).apk"
+    }
+
     private nonisolated static func computeFileSHA256(at url: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else {
             return nil
@@ -463,7 +476,10 @@ private final class PairingConnectionHandler: @unchecked Sendable {
                 })
                 return
             }
-            let header = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Disposition: attachment; filename=\"DroidDock-Companion.apk\"\r\nContent-Length: \(fileSize)\r\nConnection: close\r\n\r\n"
+            let downloadName = CompanionPairingService.downloadAPKFilename(
+                for: CompanionPairingService.resolveBundledCompanionAPKInfo()?.meta
+            )
+            let header = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Disposition: attachment; filename=\"\(downloadName)\"\r\nContent-Length: \(fileSize)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
             if method == "HEAD" {
                 connection.send(content: Data(header.utf8), completion: .contentProcessed { [weak self] _ in
                     self?.closeConnection()

@@ -16,6 +16,7 @@ import com.droiddock.companion.ui.BackgroundKeepalivePolicy
 import com.droiddock.companion.ui.KeepaliveState
 import com.droiddock.companion.update.CompanionUpdateManager
 import com.droiddock.companion.update.SemVer
+import com.droiddock.companion.update.UpdateSource
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -572,6 +573,43 @@ class CompanionServerTest {
         assertEquals(KeepaliveState.NEEDS_SETUP, needsSetup)
         assertTrue(BackgroundKeepalivePolicy.shouldPromptUser(needsSetup))
         assertFalse(BackgroundKeepalivePolicy.isSatisfied(needsSetup))
+    }
+
+    @Test
+    fun stagedUpdateFilenameIsUniquePerBuildAndCleanupRemovesLegacyPendingApk() {
+        val f1 = CompanionUpdateManager.buildStagedApkFilename(
+            source = UpdateSource.GITHUB,
+            versionName = "0.4.0",
+            versionCode = 9,
+            sha256Hex = "f9f042e0d734124eaa4445681106afd81bd63569678e2ccbec92373bdd5ebca0",
+            timestampMs = 1000L,
+        )
+        val f2 = CompanionUpdateManager.buildStagedApkFilename(
+            source = UpdateSource.LAN_MAC,
+            versionName = "0.4.0",
+            versionCode = 10,
+            sha256Hex = "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+            timestampMs = 2000L,
+        )
+        assertTrue(f1.startsWith("DroidDock-Companion-") && f1.endsWith(".apk"))
+        assertTrue(f2.startsWith("DroidDock-Companion-") && f2.endsWith(".apk"))
+        assertFalse(f1 == f2)
+        assertEquals(UpdateSource.GITHUB, CompanionUpdateManager.inferSourceFromFilename(f1))
+        assertEquals(UpdateSource.LAN_MAC, CompanionUpdateManager.inferSourceFromFilename(f2))
+        assertEquals(
+            UpdateSource.LAN_MAC,
+            CompanionUpdateManager.inferSourceFromFilename("DroidDock-Companion-pending.apk"),
+        )
+
+        val updatesDir = tempFolder.newFolder("updatesCleanup")
+        val legacyFile = File(updatesDir, "DroidDock-Companion-pending.apk").apply { writeBytes(byteArrayOf(1, 2)) }
+        val oldStaged = File(updatesDir, f1).apply { writeBytes(byteArrayOf(3, 4)) }
+        val newStaged = File(updatesDir, f2).apply { writeBytes(byteArrayOf(5, 6)) }
+
+        CompanionUpdateManager.cleanupOtherStagedApks(updatesDir, keepFile = newStaged)
+        assertFalse(legacyFile.exists())
+        assertFalse(oldStaged.exists())
+        assertTrue(newStaged.exists())
     }
 
     private fun readUntilHeaderEnd(input: InputStream): String {

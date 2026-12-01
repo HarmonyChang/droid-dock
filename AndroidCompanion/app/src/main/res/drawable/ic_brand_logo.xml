@@ -1,0 +1,64 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="72dp"
+    android:height="72dp"
+    android:viewportWidth="72"
+    android:viewportHeight="72">
+    <!-- 黛蓝宋锦渐变背景 -->
+    <path android:pathData="M0,0h72v72h-72z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="72"
+                android:endY="72"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item
+                    android:color="#FF427096"
+                    android:offset="0" />
+                <item
+                    android:color="#FF213D59"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Dock 底座 -->
+    <path
+        android:fillColor="#FFF5F0E3"
+        android:pathData="M17.08,50.40 H54.92 A4.84,4.84 0 0,1 59.76,55.24 V55.64 A4.84,4.84 0 0,1 54.92,60.48 H17.08 A4.84,4.84 0 0,1 12.24,55.64 V55.24 A4.84,4.84 0 0,1 17.08,50.40 Z" />
+
+    <!-- 手机机身柔和底影 -->
+    <path
+        android:fillColor="#28000000"
+        android:pathData="M22.68,12.19 H39.72 A4.80,4.80 0 0,1 44.52,16.99 V44.83 A4.80,4.80 0 0,1 39.72,49.63 H22.68 A4.80,4.80 0 0,1 17.88,44.83 V16.99 A4.80,4.80 0 0,1 22.68,12.19 Z" />
+
+    <!-- 手机机身 -->
+    <path
+        android:fillColor="#FFFAF7F2"
+        android:pathData="M22.68,11.29 H39.72 A4.80,4.80 0 0,1 44.52,16.09 V43.93 A4.80,4.80 0 0,1 39.72,48.73 H22.68 A4.80,4.80 0 0,1 17.88,43.93 V16.09 A4.80,4.80 0 0,1 22.68,11.29 Z" />
+
+    <!-- 手机屏幕 -->
+    <path
+        android:fillColor="#FF2E7D70"
+        android:pathData="M23.51,14.97 H38.89 A2.43,2.43 0 0,1 41.32,17.40 V42.62 A2.43,2.43 0 0,1 38.89,45.05 H23.51 A2.43,2.43 0 0,1 21.08,42.62 V17.40 A2.43,2.43 0 0,1 23.51,14.97 Z" />
+
+    <!-- 琥珀金传输圆徽标底影 -->
+    <path
+        android:fillColor="#33000000"
+        android:pathData="M50.76,26.09 A11.16,11.16 0 1,0 50.76,48.41 A11.16,11.16 0 1,0 50.76,26.09 Z" />
+
+    <!-- 琥珀金传输圆徽标 -->
+    <path
+        android:fillColor="#FFD98F3B"
+        android:pathData="M50.76,25.29 A11.16,11.16 0 1,0 50.76,47.61 A11.16,11.16 0 1,0 50.76,25.29 Z" />
+
+    <!-- 上下双向传输箭头 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M47.64,39.93 L47.64,31.09 M45.18,33.55 L47.64,31.09 L50.10,33.55 M53.88,32.97 L53.88,41.81 M51.42,39.35 L53.88,41.81 L56.34,39.35"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.45" />
+</vector>
