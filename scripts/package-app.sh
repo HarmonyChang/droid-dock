@@ -2,18 +2,18 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-PROJECT="$ROOT_DIR/DroidDock.xcodeproj"
-SCHEME="DroidDock"
+PROJECT="$ROOT_DIR/HarmonyDroid.xcodeproj"
+SCHEME="HarmonyDroid"
 DEFAULT_VERSION="$(grep -m1 'MARKETING_VERSION = ' "$PROJECT/project.pbxproj" | sed -E 's/.*MARKETING_VERSION = ([^;]+);.*/\1/' | tr -d '[:space:]' || true)"
-VERSION="${VERSION:-${DEFAULT_VERSION:-0.2.0}}"
-DERIVED_DATA="${DERIVED_DATA:-/tmp/droiddock-release-build}"
+VERSION="${VERSION:-${DEFAULT_VERSION:-0.5.0}}"
+DERIVED_DATA="${DERIVED_DATA:-/tmp/harmonydroid-release-build}"
 DIST_DIR="$ROOT_DIR/dist"
-APP_OUT="$DIST_DIR/DroidDock.app"
+APP_OUT="$DIST_DIR/HarmonyDroid.app"
 DMG_STAGING="$DIST_DIR/dmg-staging"
-DMG_OUT="$DIST_DIR/DroidDock-${VERSION}-arm64.dmg"
+DMG_OUT="$DIST_DIR/HarmonyDroid-${VERSION}-arm64.dmg"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 
-echo "==> Building Release DroidDock.app (arm64)..."
+echo "==> Building Release HarmonyDroid.app (arm64)..."
 xcodebuild \
   -project "$PROJECT" \
   -scheme "$SCHEME" \
@@ -22,7 +22,7 @@ xcodebuild \
   -derivedDataPath "$DERIVED_DATA" \
   build
 
-BUILT_APP="$DERIVED_DATA/Build/Products/Release/DroidDock.app"
+BUILT_APP="$DERIVED_DATA/Build/Products/Release/HarmonyDroid.app"
 if [ ! -d "$BUILT_APP" ]; then
   echo "Error: Built app not found at $BUILT_APP" >&2
   exit 1
@@ -33,14 +33,14 @@ mkdir -p "$DIST_DIR" "$DMG_STAGING"
 ditto "$BUILT_APP" "$APP_OUT"
 
 COMPANION_APK_CANDIDATES=(
-  "$DIST_DIR/DroidDock-Companion.apk"
-  "$ROOT_DIR/AndroidCompanion/app/build/outputs/apk/release/DroidDock-Companion.apk"
+  "$DIST_DIR/HarmonyDroid-Companion.apk"
+  "$ROOT_DIR/AndroidCompanion/app/build/outputs/apk/release/HarmonyDroid-Companion.apk"
 )
 for apk in "${COMPANION_APK_CANDIDATES[@]}"; do
   if [ -f "$apk" ]; then
     echo "==> Embedding companion APK ($apk)..."
     mkdir -p "$APP_OUT/Contents/Resources"
-    cp -f "$apk" "$APP_OUT/Contents/Resources/DroidDock-Companion.apk"
+    cp -f "$apk" "$APP_OUT/Contents/Resources/HarmonyDroid-Companion.apk"
 
     echo "==> Generating companion-apk-meta.json..."
     AAPT2_BIN="$(ls -1d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n1 || true)"
@@ -89,7 +89,7 @@ PY
   fi
 done
 
-echo "==> Signing DroidDock.app (identity: $SIGN_IDENTITY)..."
+echo "==> Signing HarmonyDroid.app (identity: $SIGN_IDENTITY)..."
 if [ "$SIGN_IDENTITY" = "-" ]; then
   codesign --force --deep --sign - "$APP_OUT"
 else
@@ -100,10 +100,10 @@ echo "==> Verifying code signature..."
 codesign --verify --deep --strict --verbose=2 "$APP_OUT"
 
 echo "==> Packaging DMG ($DMG_OUT)..."
-ditto "$APP_OUT" "$DMG_STAGING/DroidDock.app"
+ditto "$APP_OUT" "$DMG_STAGING/HarmonyDroid.app"
 ln -s /Applications "$DMG_STAGING/Applications"
 hdiutil create \
-  -volname "DroidDock" \
+  -volname "HarmonyDroid" \
   -srcfolder "$DMG_STAGING" \
   -ov \
   -format UDZO \
@@ -112,8 +112,8 @@ rm -rf "$DMG_STAGING"
 
 echo "==> Computing SHA-256 checksum..."
 (cd "$DIST_DIR" && shasum -a 256 "$(basename "$DMG_OUT")") > "${DMG_OUT}.sha256"
-if [ -f "$DIST_DIR/DroidDock-Companion.apk" ]; then
-  (cd "$DIST_DIR" && shasum -a 256 "DroidDock-Companion.apk") > "$DIST_DIR/DroidDock-Companion.apk.sha256"
+if [ -f "$DIST_DIR/HarmonyDroid-Companion.apk" ]; then
+  (cd "$DIST_DIR" && shasum -a 256 "HarmonyDroid-Companion.apk") > "$DIST_DIR/HarmonyDroid-Companion.apk.sha256"
 fi
 
 if [ -n "${NOTARIZE_PROFILE:-}" ] && [ "$SIGN_IDENTITY" != "-" ]; then

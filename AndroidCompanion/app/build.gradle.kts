@@ -4,30 +4,41 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val releaseKeystorePath: String = System.getenv("DROIDDOCK_KEYSTORE_PATH")
-    ?: "${System.getProperty("user.home")}/.android/droiddock-companion-release.jks"
+val releaseKeystorePath: String = listOfNotNull(
+    System.getenv("HARMONYDROID_KEYSTORE_PATH"),
+    System.getenv("DROIDDOCK_KEYSTORE_PATH"),
+    "${System.getProperty("user.home")}/.android/harmonydroid-companion-release.jks",
+    "${System.getProperty("user.home")}/.android/droiddock-companion-release.jks",
+).firstOrNull { file(it).exists() }
+    ?: "${System.getProperty("user.home")}/.android/harmonydroid-companion-release.jks"
 val releaseKeystoreFile = file(releaseKeystorePath)
 
 android {
-    namespace = "com.droiddock.companion"
+    namespace = "com.harmonydroid.companion"
     compileSdk = 35
     buildToolsVersion = "35.0.0"
 
     defaultConfig {
-        applicationId = "com.droiddock.companion"
+        applicationId = "com.harmonydroid.companion"
         minSdk = 29
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.4.1"
+        versionCode = 13
+        versionName = "0.5.0"
     }
 
     signingConfigs {
         if (releaseKeystoreFile.exists()) {
             create("release") {
                 storeFile = releaseKeystoreFile
-                storePassword = System.getenv("DROIDDOCK_KEYSTORE_PASS") ?: "droiddock2026"
-                keyAlias = System.getenv("DROIDDOCK_KEY_ALIAS") ?: "droiddock"
-                keyPassword = System.getenv("DROIDDOCK_KEY_PASS") ?: "droiddock2026"
+                storePassword = System.getenv("HARMONYDROID_KEYSTORE_PASS")
+                    ?: System.getenv("DROIDDOCK_KEYSTORE_PASS")
+                    ?: "droiddock2026"
+                keyAlias = System.getenv("HARMONYDROID_KEY_ALIAS")
+                    ?: System.getenv("DROIDDOCK_KEY_ALIAS")
+                    ?: "droiddock"
+                keyPassword = System.getenv("HARMONYDROID_KEY_PASS")
+                    ?: System.getenv("DROIDDOCK_KEY_PASS")
+                    ?: "droiddock2026"
             }
         }
     }
@@ -75,7 +86,7 @@ android {
             .map { it as com.android.build.gradle.internal.api.BaseVariantOutputImpl }
             .forEach { output ->
                 if (variant.buildType.name == "release") {
-                    output.outputFileName = "DroidDock-Companion.apk"
+                    output.outputFileName = "HarmonyDroid-Companion.apk"
                 }
             }
     }

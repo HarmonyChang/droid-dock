@@ -3,7 +3,32 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- 天线 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M8.35,7.38 L6.89,5.07 M15.65,7.38 L17.11,5.07"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+    <!-- Droid 半圆弧顶 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M5.2,13.6 A6.8,6.8 0 0,1 18.8,13.6"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.1" />
+    <!-- 悬浮互联底座 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M5.2,17.8 L18.8,17.8"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+    <!-- 双眼 -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M12,4C7.03,4 2.53,6.01 0,9.28L12,21L24,9.28C21.47,6.01 16.97,4 12,4ZM12,7C15.5,7 18.75,8.27 20.89,10.29L12,18.97L3.11,10.29C5.25,8.27 8.5,7 12,7ZM9.5,10.5L9.5,14.5L14.5,14.5L14.5,10.5L9.5,10.5Z" />
+        android:pathData="M8.45,11.6 a0.95,0.95 0 1,0 1.9,0 a0.95,0.95 0 1,0 -1.9,0 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13.65,11.6 a0.95,0.95 0 1,0 1.9,0 a0.95,0.95 0 1,0 -1.9,0 Z" />
 </vector>

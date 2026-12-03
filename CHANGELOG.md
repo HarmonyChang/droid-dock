@@ -1,6 +1,16 @@
 # 版本记录（Changelog）
 
-本文件记录 DroidDock 的正式发布版本与主要功能变更，与应用内「版本记录与自动升级」页面保持同步。
+本文件记录 HarmonyDroid（原 DroidDock）的正式发布版本与主要功能变更，与应用内「版本记录与自动升级」页面保持同步。
+
+## [0.5.0] - 2026-12-03
+
+### 品牌与架构重构
+- **产品与仓库全面更名为 HarmonyDroid（`harmony-droid`）**：统一 macOS 主工程（`HarmonyDroid.xcodeproj`、`HarmonyDroid.app`、`com.harmonydroid.app`、`HarmonyDroidTests`）、Android 伴生端（`com.harmonydroid.companion`、`HarmonyDroid 无线伴侣`、`HarmonyDroid-Companion.apk`）与项目文档命名。
+- **局域网发现、配对协议与数据目录切换**：Bonjour 服务类型更新为 `_harmonydroid._tcp.`，扫码协议切换为 `harmonydroid://pair`，断点后缀切换为 `.harmonydroid-part`，更新通道对接 `HarmonyChang/harmony-droid` GitHub Releases。
+
+### 视觉与界面升级
+- **统一 Harmony* 产品矩阵品牌 Logo（方案 A · 极光安弧）**：以深海墨蓝底板搭配极光翠青蓝 Droid 弧顶、双天线与悬浮底座，同步落地至 macOS [BrandLogoView](HarmonyDroid/UI/BrandLogoView.swift) / [AppIcon.appiconset](HarmonyDroid/Resources/Assets.xcassets/AppIcon.appiconset) 与 Android [ic_launcher_background](AndroidCompanion/app/src/main/res/drawable/ic_launcher_background.xml)、[ic_launcher_foreground](AndroidCompanion/app/src/main/res/drawable/ic_launcher_foreground.xml)、[ic_brand_logo](AndroidCompanion/app/src/main/res/drawable/ic_brand_logo.xml) 及 [ic_qs_tile](AndroidCompanion/app/src/main/res/drawable/ic_qs_tile.xml)。
+- **重构 macOS 侧边栏品牌页眉**：侧栏宽度调整至 `248 pt`，重构 [SidebarView](HarmonyDroid/UI/SidebarView.swift) 顶部为两行主次清晰布局（首行独占 `HarmonyDroid`，次行展示版本胶囊与「有线 · 无线快传」副标题），消除名称折行。
 
 ## [0.4.1] - 2026-12-01
 

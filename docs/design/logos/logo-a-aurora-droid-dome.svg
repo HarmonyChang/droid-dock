@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Deep obsidian squircle matching Harmony family -->
+    <linearGradient id="bgA" x1="512" y1="96" x2="512" y2="928" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#131B22"/>
+      <stop offset="55%" stop-color="#0E151C"/>
+      <stop offset="100%" stop-color="#0B1015"/>
+    </linearGradient>
+    <radialGradient id="ambientA" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.14"/>
+      <stop offset="52%" stop-color="#38BDF8" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#0B1015" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rimA" x1="96" y1="96" x2="928" y2="928" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5EEAD4" stop-opacity="0.36"/>
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#60A5FA" stop-opacity="0.30"/>
+    </linearGradient>
+
+    <!-- Aurora Emerald-to-Sky main gradient -->
+    <linearGradient id="auroraA" x1="260" y1="300" x2="764" y2="710" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="32%" stop-color="#2DD4BF"/>
+      <stop offset="66%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+    <linearGradient id="dockBarA" x1="272" y1="690" x2="752" y2="690" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+    <radialGradient id="eyeGlowLeftA" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#CCFBF1" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="eyeGlowRightA" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+
+    <filter id="softGlowA" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="16" result="blur"/>
+      <feColorMatrix in="blur" type="matrix"
+        values="1 0 0 0 0
+                0 1 0 0 0
+                0 0 1 0 0
+                0 0 0 0.55 0" result="dimBlur"/>
+      <feMerge>
+        <feMergeNode in="dimBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="clipA">
+      <rect x="96" y="96" width="832" height="832" rx="188" ry="188"/>
+    </clipPath>
+  </defs>
+
+  <!-- Squircle base -->
+  <g clip-path="url(#clipA)">
+    <rect x="96" y="96" width="832" height="832" fill="url(#bgA)"/>
+    <rect x="96" y="96" width="832" height="832" fill="url(#ambientA)"/>
+  </g>
+  <rect x="99.5" y="99.5" width="825" height="825" rx="184.5" ry="184.5" fill="none" stroke="url(#rimA)" stroke-width="7"/>
+
+  <!-- Geometric Droid Dome + Dual Antennae + Floating Dock Bar -->
+  <g filter="url(#softGlowA)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Left & Right antennae -->
+    <path d="M 392 378 L 344 302" stroke="url(#auroraA)" stroke-width="50"/>
+    <path d="M 632 378 L 680 302" stroke="url(#auroraA)" stroke-width="50"/>
+
+    <!-- Droid Dome arc -->
+    <path d="M 292 564 A 220 220 0 0 1 732 564" stroke="url(#auroraA)" stroke-width="66"/>
+
+    <!-- Floating interconnected Dock Bar -->
+    <path d="M 292 686 L 732 686" stroke="url(#dockBarA)" stroke-width="62"/>
+  </g>
+
+  <!-- Twin luminous eyes -->
+  <circle cx="432" cy="494" r="46" fill="url(#eyeGlowLeftA)"/>
+  <circle cx="592" cy="494" r="46" fill="url(#eyeGlowRightA)"/>
+  <circle cx="432" cy="494" r="27" fill="#CCFBF1"/>
+  <circle cx="592" cy="494" r="27" fill="#E0F2FE"/>
+</svg>

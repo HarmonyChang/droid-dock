@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "DroidDockCompanion"
+rootProject.name = "HarmonyDroidCompanion"
 include(":app")

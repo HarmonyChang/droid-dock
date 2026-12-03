@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Deep obsidian squircle matching Harmony family -->
+    <linearGradient id="bgB" x1="512" y1="96" x2="512" y2="928" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#131B22"/>
+      <stop offset="55%" stop-color="#0E151C"/>
+      <stop offset="100%" stop-color="#0B1015"/>
+    </linearGradient>
+    <radialGradient id="ambientB" cx="50%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.14"/>
+      <stop offset="52%" stop-color="#38BDF8" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#0B1015" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rimB" x1="96" y1="96" x2="928" y2="928" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5EEAD4" stop-opacity="0.36"/>
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#60A5FA" stop-opacity="0.30"/>
+    </linearGradient>
+
+    <!-- Upper stream: Emerald -> Cyan -> Sky -->
+    <linearGradient id="topFlowB" x1="268" y1="492" x2="742" y2="368" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="48%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <!-- Lower stream: Sky -> Blue -> Cyan -->
+    <linearGradient id="botFlowB" x1="756" y1="532" x2="282" y2="656" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#2DD4BF"/>
+    </linearGradient>
+    <radialGradient id="coreGlowB" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#F0FDFA" stop-opacity="0.88"/>
+      <stop offset="45%" stop-color="#38BDF8" stop-opacity="0.40"/>
+      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0"/>
+    </radialGradient>
+
+    <filter id="softGlowB" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="16" result="blur"/>
+      <feColorMatrix in="blur" type="matrix"
+        values="1 0 0 0 0
+                0 1 0 0 0
+                0 0 1 0 0
+                0 0 0 0.55 0" result="dimBlur"/>
+      <feMerge>
+        <feMergeNode in="dimBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="clipB">
+      <rect x="96" y="96" width="832" height="832" rx="188" ry="188"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#clipB)">
+    <rect x="96" y="96" width="832" height="832" fill="url(#bgB)"/>
+    <rect x="96" y="96" width="832" height="832" fill="url(#ambientB)"/>
+  </g>
+  <rect x="99.5" y="99.5" width="825" height="825" rx="184.5" ry="184.5" fill="none" stroke="url(#rimB)" stroke-width="7"/>
+
+  <!-- Center ambient halo -->
+  <circle cx="512" cy="512" r="96" fill="url(#coreGlowB)" opacity="0.48"/>
+
+  <!-- Symmetrical Dual-Stream Sync Loop -->
+  <g filter="url(#softGlowB)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Upper flow curving right -->
+    <path d="M 268 492 A 124 124 0 0 1 392 368 L 734 368" stroke="url(#topFlowB)" stroke-width="64"/>
+    <!-- Lower flow curving left -->
+    <path d="M 756 532 A 124 124 0 0 1 632 656 L 290 656" stroke="url(#botFlowB)" stroke-width="64"/>
+
+    <!-- Crisp luminous arrow heads -->
+    <path d="M 672 308 L 742 368 L 672 428" stroke="#E0F2FE" stroke-width="54"/>
+    <path d="M 352 596 L 282 656 L 352 716" stroke="#CCFBF1" stroke-width="54"/>
+  </g>
+
+  <!-- Central Aurora Sync Pulse Core -->
+  <circle cx="512" cy="512" r="28" fill="#F0FDFA" opacity="0.95"/>
+</svg>

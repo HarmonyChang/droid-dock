@@ -1,44 +1,153 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Dock 底座 -->
-    <path
-        android:fillColor="#FFF5F0E3"
-        android:pathData="M35.08,68.40 H72.92 A4.84,4.84 0 0,1 77.76,73.24 V73.64 A4.84,4.84 0 0,1 72.92,78.48 H35.08 A4.84,4.84 0 0,1 30.24,73.64 V73.24 A4.84,4.84 0 0,1 35.08,68.40 Z" />
 
-    <!-- 手机机身柔和底影 -->
-    <path
-        android:fillColor="#28000000"
-        android:pathData="M40.68,30.19 H57.72 A4.80,4.80 0 0,1 62.52,34.99 V62.83 A4.80,4.80 0 0,1 57.72,67.63 H40.68 A4.80,4.80 0 0,1 35.88,62.83 V34.99 A4.80,4.80 0 0,1 40.68,30.19 Z" />
-
-    <!-- 手机机身 -->
-    <path
-        android:fillColor="#FFFAF7F2"
-        android:pathData="M40.68,29.29 H57.72 A4.80,4.80 0 0,1 62.52,34.09 V61.93 A4.80,4.80 0 0,1 57.72,66.73 H40.68 A4.80,4.80 0 0,1 35.88,61.93 V34.09 A4.80,4.80 0 0,1 40.68,29.29 Z" />
-
-    <!-- 手机屏幕 -->
-    <path
-        android:fillColor="#FF2E7D70"
-        android:pathData="M41.51,32.97 H56.89 A2.43,2.43 0 0,1 59.32,35.40 V60.62 A2.43,2.43 0 0,1 56.89,63.05 H41.51 A2.43,2.43 0 0,1 39.08,60.62 V35.40 A2.43,2.43 0 0,1 41.51,32.97 Z" />
-
-    <!-- 琥珀金传输圆徽标底影 -->
-    <path
-        android:fillColor="#33000000"
-        android:pathData="M68.76,44.09 A11.16,11.16 0 1,0 68.76,66.41 A11.16,11.16 0 1,0 68.76,44.09 Z" />
-
-    <!-- 琥珀金传输圆徽标 -->
-    <path
-        android:fillColor="#FFD98F3B"
-        android:pathData="M68.76,43.29 A11.16,11.16 0 1,0 68.76,65.61 A11.16,11.16 0 1,0 68.76,43.29 Z" />
-
-    <!-- 上下双向传输箭头 -->
+    <!-- 柔和极光外晕底层 -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M65.64,57.93 L65.64,49.09 M63.18,51.55 L65.64,49.09 L68.10,51.55 M71.88,50.97 L71.88,59.81 M69.42,57.35 L71.88,59.81 L74.34,57.35"
-        android:strokeColor="#FFFFFFFF"
+        android:pathData="M43.44,42.21 L39.22,35.52 M64.56,42.21 L68.78,35.52"
+        android:strokeColor="#142DD4BF"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="2.45" />
+        android:strokeWidth="6.4" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34.64,58.58 A19.36,19.36 0 0,1 73.36,58.58"
+        android:strokeColor="#142DD4BF"
+        android:strokeLineCap="round"
+        android:strokeWidth="8.2" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34.64,69.31 L73.36,69.31"
+        android:strokeColor="#1238BDF8"
+        android:strokeLineCap="round"
+        android:strokeWidth="7.8" />
+
+    <!-- 左右天线（极光翠青蓝渐变） -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M43.44,42.21 L39.22,35.52 M64.56,42.21 L68.78,35.52"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.40">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="77"
+                android:endY="72"
+                android:startX="31"
+                android:startY="35"
+                android:type="linear">
+                <item
+                    android:color="#FF34D399"
+                    android:offset="0" />
+                <item
+                    android:color="#FF2DD4BF"
+                    android:offset="0.32" />
+                <item
+                    android:color="#FF38BDF8"
+                    android:offset="0.66" />
+                <item
+                    android:color="#FF60A5FA"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Droid 半圆弧顶 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34.64,58.58 A19.36,19.36 0 0,1 73.36,58.58"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.81">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="77"
+                android:endY="72"
+                android:startX="31"
+                android:startY="35"
+                android:type="linear">
+                <item
+                    android:color="#FF34D399"
+                    android:offset="0" />
+                <item
+                    android:color="#FF2DD4BF"
+                    android:offset="0.32" />
+                <item
+                    android:color="#FF38BDF8"
+                    android:offset="0.66" />
+                <item
+                    android:color="#FF60A5FA"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 底部悬浮互联底座 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34.64,69.31 L73.36,69.31"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.46">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="75"
+                android:endY="69.31"
+                android:startX="33"
+                android:startY="69.31"
+                android:type="linear">
+                <item
+                    android:color="#FF2DD4BF"
+                    android:offset="0" />
+                <item
+                    android:color="#FF38BDF8"
+                    android:offset="0.5" />
+                <item
+                    android:color="#FF60A5FA"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 左眼柔和光晕 + 核心 -->
+    <path android:pathData="M42.56,52.42 a4.40,4.40 0 1,0 8.80,0 a4.40,4.40 0 1,0 -8.80,0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="46.96"
+                android:centerY="52.42"
+                android:gradientRadius="4.40"
+                android:type="radial">
+                <item
+                    android:color="#99CCFBF1"
+                    android:offset="0" />
+                <item
+                    android:color="#002DD4BF"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FFCCFBF1"
+        android:pathData="M44.58,52.42 a2.38,2.38 0 1,0 4.76,0 a2.38,2.38 0 1,0 -4.76,0 Z" />
+
+    <!-- 右眼柔和光晕 + 核心 -->
+    <path android:pathData="M56.64,52.42 a4.40,4.40 0 1,0 8.80,0 a4.40,4.40 0 1,0 -8.80,0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="61.04"
+                android:centerY="52.42"
+                android:gradientRadius="4.40"
+                android:type="radial">
+                <item
+                    android:color="#99E0F2FE"
+                    android:offset="0" />
+                <item
+                    android:color="#0038BDF8"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FFE0F2FE"
+        android:pathData="M58.66,52.42 a2.38,2.38 0 1,0 4.76,0 a2.38,2.38 0 1,0 -4.76,0 Z" />
 </vector>

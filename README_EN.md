@@ -1,12 +1,12 @@
 <div align="center">
 
-# DroidDock
+# HarmonyDroid
 
 **Native macOS Android File & Photo Manager -- Pure Swift, Zero-Install USB MTP & Tri-Mode Wireless**
 
 ![Platform](https://img.shields.io/badge/macOS-14.0%2B%20(Apple%20Silicon)-1D2228?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-6.0-355C7D?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v0.4.1-2B7A58?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v0.5.0-2B7A58?style=flat-square)
 ![Dependencies](https://img.shields.io/badge/Dependencies-Zero%20Third--Party-4A6B53?style=flat-square)
 
 [简体中文](./README.md) | **English**
@@ -15,7 +15,7 @@
 
 ---
 
-DroidDock is a native macOS utility built for Apple Silicon Macs (`Swift 6` + `SwiftUI` + `AppKit`) to browse photos and manage bidirectional file transfers with Android devices. Rather than wrapping `libmtp` / `libusb` (which carry GPL/LGPL obligations), DroidDock implements its own clean-room USB MTP stack directly on top of Apple's `IOUSBHost` framework and the public USB-IF MTP specification, alongside tri-mode local Wi-Fi transfer and management (optional Companion App, browser Quick Drop, and Wireless ADB).
+HarmonyDroid is a native macOS utility built for Apple Silicon Macs (`Swift 6` + `SwiftUI` + `AppKit`) to browse photos and manage bidirectional file transfers with Android devices. Rather than wrapping `libmtp` / `libusb` (which carry GPL/LGPL obligations), HarmonyDroid implements its own clean-room USB MTP stack directly on top of Apple's `IOUSBHost` framework and the public USB-IF MTP specification, alongside tri-mode local Wi-Fi transfer and management (optional Companion App, browser Quick Drop, and Wireless ADB).
 
 ---
 
@@ -30,7 +30,7 @@ DroidDock is a native macOS utility built for Apple Silicon Macs (`Swift 6` + `S
 ### 2. High-Scale Batch Transfer Engine (40 GB / 150k+ Files Ready)
 - **Streaming Scanner & O(1) Queue Scheduling**: Background `AsyncStream` scans large folder trees in 500-item batches so uploads start immediately without freezing the UI. Queue scheduling, progress accounting, and 10 Hz throttled UI snapshots use O(1) dictionary/cursor lookups and a 300-item display window to avoid O(N^2) stalls.
 - **Remote Directory & Existence Cache**: Caches created directories and directory listings (`ensuredDirectories` & `cachedRemoteDirectories`) across consecutive sibling uploads, and defers `browser.reload()` until the whole batch completes.
-- **Atomic Downloads, Conflict Policies & Finder Drag-and-Drop**: Downloads stream into `<name>.droiddock-part` and replace atomically on completion (cleaned up on cancel/failure); supports **Rename**, **Overwrite**, and **Skip** strategies, plus drag-in upload and `NSFilePromiseProvider` drag-out directly to Finder.
+- **Atomic Downloads, Conflict Policies & Finder Drag-and-Drop**: Downloads stream into `<name>.harmonydroid-part` and replace atomically on completion (cleaned up on cancel/failure); supports **Rename**, **Overwrite**, and **Skip** strategies, plus drag-in upload and `NSFilePromiseProvider` drag-out directly to Finder.
 - **App Nap Suppression & Bandwidth Prioritization**: Holds `ProcessInfo` user-initiated / idle-sleep prevention assertions and pauses background grid thumbnail USB fetches while active transfers run.
 
 ### 3. Media Gallery, Video Covers & HD Photo Lightbox
@@ -39,7 +39,7 @@ DroidDock is a native macOS utility built for Apple Silicon Macs (`Swift 6` + `S
 - **Progressive HD Lightbox, Neighbor Prefetch & EXIF Overlay**: Double-clicking a photo pauses background thumbnails, shows a fast companion quick-preview over Wi-Fi while loading and pre-decoding the full-resolution image in the background with EXIF orientation correction, provides keyboard stepping (`←` / `→`) with two-sided 250 ms silent neighbor prefetch, Quick Look (`Space`), and a frosted top-right metadata card (dimensions, camera/lens, focal length, aperture, shutter, ISO, timestamp, color profile, GPS, and path).
 
 ### 4. Tri-Mode Local Wi-Fi Connectivity
-- **Lightweight Android Companion App (`AndroidCompanion`, Recommended · Full Disk & Concurrent Gallery)**: ~3.2 MB native Kotlin + Jetpack Compose companion (Android 10--15 / API 29--35, zero GMS, no Developer Options required). Distributed straight from the Mac wireless pairing sheet via LAN QR code; once paired, tapping the Quick Settings tile reconnects automatically over Bonjour (`_droiddock._tcp.`) with manual IP fallback, auto-recovery reconnects, background keepalive guidance, Bearer token management, dual-channel auto-updates (in-app GitHub Releases + 1-click Mac LAN push), and 6-way concurrent thumbnails.
+- **Lightweight Android Companion App (`AndroidCompanion`, Recommended · Full Disk & Concurrent Gallery)**: ~3.2 MB native Kotlin + Jetpack Compose companion (Android 10--15 / API 29--35, zero GMS, no Developer Options required). Distributed straight from the Mac wireless pairing sheet via LAN QR code; once paired, tapping the Quick Settings tile reconnects automatically over Bonjour (`_harmonydroid._tcp.`) with manual IP fallback, auto-recovery reconnects, background keepalive guidance, Bearer token management, dual-channel auto-updates (in-app GitHub Releases + 1-click Mac LAN push), and 6-way concurrent thumbnails.
 - **QR Quick Drop Web Server (Zero Mobile App Required)**: Embedded `QuickDropWebServer` lets any Android device scan a QR code with its stock camera to exchange files, photos, or entire folders (streamed as ZIP archives) over the local Wi-Fi without cutting off internet access.
 - **Wireless ADB Full File Management**: Uses Apple `Network.framework` (`_adb-tls-pairing._tcp.` and `_adb-tls-connect._tcp.`) for QR/code pairing and auto-reconnect over Wi-Fi, with one-click setup for Google's official Android `platform-tools` when `adb` is not already installed.
 
@@ -47,7 +47,7 @@ DroidDock is a native macOS utility built for Apple Silicon Macs (`Swift 6` + `S
 - **Sidebar Status Pills & Live Storage Bar**: Displays battery level/charging state and phone network or USB link speed pills right under the sidebar device card alongside real-time updating storage usage; clicking opens a details popover showing battery temperature, Wi-Fi SSID, `5G` / `4G` / `3G` status, LAN IPv4 (click to copy), OS/firmware version, USB link speed, storage usage, and copyable serial number. Polling pauses automatically while transfers are active.
   > Note on protocol capabilities: Pure USB MTP can only report battery level (if exposed by the device via property `0x5001`) and IORegistry USB speed, not cellular/Wi-Fi state; connecting via **Android Companion App** or **Wireless ADB** unlocks full battery temperature, Wi-Fi/cellular status, SSID, and IPv4 telemetry.
 - **Four Curated Light Palettes**: Bamboo Paper, Song Indigo (default), Pine Tea, and Morning Mist.
-- **Version History & GitHub Releases Auto-Updater**: Zero-dependency updater checks `HarmonyChang/droid-dock` GitHub Releases (auto-check on launch with 6-hour cooldown or manual check), streams `.dmg` / `.zip` updates with `CryptoKit` SHA-256 and `codesign --verify --deep --strict` verification, blocks installs while file transfers are active, backs up the existing `.app`, clears `com.apple.quarantine`, and relaunches automatically with rollback protection.
+- **Version History & GitHub Releases Auto-Updater**: Zero-dependency updater checks `HarmonyChang/harmony-droid` GitHub Releases (auto-check on launch with 6-hour cooldown or manual check), streams `.dmg` / `.zip` updates with `CryptoKit` SHA-256 and `codesign --verify --deep --strict` verification, blocks installs while file transfers are active, backs up the existing `.app`, clears `com.apple.quarantine`, and relaunches automatically with rollback protection.
 - **Diagnostics Export**: Exports device state, storage summary, failed transfer items, and recent in-process `OSLog` entries to a text report.
 
 ---
@@ -70,12 +70,12 @@ DroidDock is a native macOS utility built for Apple Silicon Macs (`Swift 6` + `S
 - **Android**: Any MTP / Wireless Debugging / Quick Drop Android phone (no install required for USB or Quick Drop; optional Companion App supports Android `10`--`15` / API `29`--`35`)
 
 ### Installing & First Launch
-1. Download the latest `DroidDock-<version>-arm64.dmg` (and optional `.dmg.sha256`) from [GitHub Releases](https://github.com/HarmonyChang/droid-dock/releases) .
-2. Open the `.dmg` and drag `DroidDock.app` into `/Applications`.
+1. Download the latest `HarmonyDroid-<version>-arm64.dmg` (and optional `.dmg.sha256`) from [GitHub Releases](https://github.com/HarmonyChang/harmony-droid/releases) .
+2. Open the `.dmg` and drag `HarmonyDroid.app` into `/Applications`.
 3. **First-launch note**: Current releases are signed ad-hoc (`-`) without Apple Developer notarization. If macOS Gatekeeper blocks the downloaded app on first launch, remove the quarantine attribute once in Terminal:
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/DroidDock.app
+xattr -dr com.apple.quarantine /Applications/HarmonyDroid.app
 ```
 
 *(Subsequent in-app auto-updates remove the quarantine attribute automatically before relaunching.)*
@@ -84,7 +84,7 @@ xattr -dr com.apple.quarantine /Applications/DroidDock.app
 
 ## Building, Testing & Packaging
 
-DroidDock relies solely on Apple system frameworks and the local `USBMTP` Swift package:
+HarmonyDroid relies solely on Apple system frameworks and the local `USBMTP` Swift package:
 
 ```bash
 # 1. Run USBMTP protocol unit tests
@@ -93,8 +93,8 @@ cd Packages/USBMTP && swift test && cd ../..
 # 2. Build the macOS app and run the full XCTest suite
 #    (Test host skips live USB initialization when XCTestConfigurationFilePath is set)
 xcodebuild \
-  -project DroidDock.xcodeproj \
-  -scheme DroidDock \
+  -project HarmonyDroid.xcodeproj \
+  -scheme HarmonyDroid \
   -destination 'platform=macOS,arch=arm64' \
   build test
 # 3. Optional: Build and test the Android Companion APK (requires JDK 17 + Android SDK Platform 35 / Build-Tools 35.0.0)
@@ -107,10 +107,10 @@ cd AndroidCompanion && ./gradlew testDebugUnitTest assembleRelease && cd ..
 bash scripts/package-app.sh
 ```
 
-The script reads `MARKETING_VERSION` from `DroidDock.xcodeproj/project.pbxproj`, builds an `arm64` Release binary, embeds `DroidDock-Companion.apk` into `Contents/Resources/` when present, verifies `codesign`, and produces:
-- `dist/DroidDock.app`
-- `dist/DroidDock-<version>-arm64.dmg`
-- `dist/DroidDock-<version>-arm64.dmg.sha256`
+The script reads `MARKETING_VERSION` from `HarmonyDroid.xcodeproj/project.pbxproj`, builds an `arm64` Release binary, embeds `HarmonyDroid-Companion.apk` into `Contents/Resources/` when present, verifies `codesign`, and produces:
+- `dist/HarmonyDroid.app`
+- `dist/HarmonyDroid-<version>-arm64.dmg`
+- `dist/HarmonyDroid-<version>-arm64.dmg.sha256`
 
 To sign and notarize with a Developer ID certificate:
 
@@ -137,12 +137,12 @@ bash scripts/package-app.sh
 
 ## Architecture & Repository Layout
 
-Dependencies strictly flow downward under Swift 6 complete concurrency checking: `UI` -> `App` (`@MainActor @Observable`) -> `Services` (`actor` / `@MainActor`) -> `Device` (`FileProvider` protocol & serialized `DeviceSession`) -> `Packages/USBMTP` (imported exclusively in [MTPProvider.swift](./DroidDock/Device/MTP/MTPProvider.swift) ).
+Dependencies strictly flow downward under Swift 6 complete concurrency checking: `UI` -> `App` (`@MainActor @Observable`) -> `Services` (`actor` / `@MainActor`) -> `Device` (`FileProvider` protocol & serialized `DeviceSession`) -> `Packages/USBMTP` (imported exclusively in [MTPProvider.swift](./HarmonyDroid/Device/MTP/MTPProvider.swift) ).
 
 ```text
-droid-dock/
-├── DroidDock/
-│   ├── App/                        # App entry & observable models: DroidDockApp, AppState, BrowserModel, TransferModel
+harmony-droid/
+├── HarmonyDroid/
+│   ├── App/                        # App entry & observable models: HarmonyDroidApp, AppState, BrowserModel, TransferModel
 │   ├── UI/                         # SwiftUI & AppKit views: SidebarView, BrowserContentView, PhotoPreviewView, TransferTrayView, AppUpdateSheetView, etc.
 │   ├── Services/                   # TransferQueue, ThumbnailPipeline, MediaIndexStore, QuickDropWebServer, AppUpdateService
 │   ├── Device/                     # FileProvider abstraction, DeviceSession, DeviceManager, MTP/, Companion/, ADB/
@@ -154,7 +154,7 @@ droid-dock/
 │   └── USBMTP/                     # Local Swift package: IOUSBHostTransport, MTPCodec, MTPSession, mtp-spike CLI & tests
 ├── scripts/
 │   └── package-app.sh              # Release build, codesign verify, DMG & SHA-256 generator
-├── docs/                           # Development specification & UI design previews
+├── docs/                           # Development specification, UI previews, and brand logo SVGs (docs/design/logos/)
 ├── CHANGELOG.md                    # Release changelog
 ├── READMAP.md                      # Milestone progress & verification log (Chinese)
 └── AGENTS.md                       # Engineering guidelines & constraints (Chinese)
@@ -167,5 +167,5 @@ droid-dock/
 - [Changelog](./CHANGELOG.md)
 - [Development Roadmap & Verification Log](./READMAP.md)
 - [Architecture Evolution & Troubleshooting Notes](./docs/%E6%9E%B6%E6%9E%84%E6%BC%94%E8%BF%9B%E4%B8%8E%E5%85%B3%E9%94%AE%E6%8E%92%E9%9A%9C%E7%AC%94%E8%AE%B0.md)
-- [Development Specification](./docs/DroidDock-Dev-Spec.md)
+- [Development Specification](./docs/HarmonyDroid-Dev-Spec.md)
 - [Engineering Guidelines](./AGENTS.md)

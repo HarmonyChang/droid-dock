@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Deep obsidian squircle matching Harmony family -->
+    <linearGradient id="bgC" x1="512" y1="96" x2="512" y2="928" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#131B22"/>
+      <stop offset="55%" stop-color="#0E151C"/>
+      <stop offset="100%" stop-color="#0B1015"/>
+    </linearGradient>
+    <radialGradient id="ambientC" cx="52%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.14"/>
+      <stop offset="52%" stop-color="#38BDF8" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#0B1015" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rimC" x1="96" y1="96" x2="928" y2="928" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5EEAD4" stop-opacity="0.36"/>
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#60A5FA" stop-opacity="0.30"/>
+    </linearGradient>
+
+    <!-- Open smartphone frame gradient -->
+    <linearGradient id="phoneFrameC" x1="278" y1="318" x2="498" y2="706" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="52%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <!-- Concentric wireless arcs gradient -->
+    <linearGradient id="wavesC" x1="550" y1="340" x2="746" y2="684" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="52%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+    <radialGradient id="emitterGlowC" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.85"/>
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0"/>
+    </radialGradient>
+
+    <filter id="softGlowC" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="16" result="blur"/>
+      <feColorMatrix in="blur" type="matrix"
+        values="1 0 0 0 0
+                0 1 0 0 0
+                0 0 1 0 0
+                0 0 0 0.55 0" result="dimBlur"/>
+      <feMerge>
+        <feMergeNode in="dimBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="clipC">
+      <rect x="96" y="96" width="832" height="832" rx="188" ry="188"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#clipC)">
+    <rect x="96" y="96" width="832" height="832" fill="url(#bgC)"/>
+    <rect x="96" y="96" width="832" height="832" fill="url(#ambientC)"/>
+  </g>
+  <rect x="99.5" y="99.5" width="825" height="825" rx="184.5" ry="184.5" fill="none" stroke="url(#rimC)" stroke-width="7"/>
+
+  <g filter="url(#softGlowC)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Left open smartphone bezel -->
+    <path d="M 498 406 L 498 364 A 46 46 0 0 0 452 318 L 324 318 A 46 46 0 0 0 278 364 L 278 660 A 46 46 0 0 0 324 706 L 452 706 A 46 46 0 0 0 498 660 L 498 618"
+          stroke="url(#phoneFrameC)" stroke-width="58"/>
+
+    <!-- Minimal gesture bar inside screen -->
+    <path d="M 358 630 L 418 630" stroke="#CCFBF1" stroke-width="26"/>
+
+    <!-- Concentric wireless transfer waves centered at (510, 512) -->
+    <path d="M 595 424 A 122 122 0 0 1 595 600" stroke="url(#wavesC)" stroke-width="58"/>
+    <path d="M 668 337 A 236 236 0 0 1 668 687" stroke="url(#wavesC)" stroke-width="58"/>
+  </g>
+
+  <!-- Luminous wireless origin node -->
+  <circle cx="510" cy="512" r="56" fill="url(#emitterGlowC)"/>
+  <circle cx="510" cy="512" r="28" fill="#E0F2FE"/>
+</svg>

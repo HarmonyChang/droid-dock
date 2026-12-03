@@ -1,10 +1,10 @@
-﻿# AGENTS.md — DroidDock
+﻿# AGENTS.md — HarmonyDroid
 
-所有 Agent 开始工作前必须阅读：本文件、`READMAP.md`（进度）、`docs/DroidDock-Dev-Spec.md`（完整规格）。全局规则（用户级 AGENTS.md）依然生效，本文件在不降低全局红线的前提下优先。
+所有 Agent 开始工作前必须阅读：本文件、`READMAP.md`（进度）、`docs/HarmonyDroid-Dev-Spec.md`（完整规格）。全局规则（用户级 AGENTS.md）依然生效，本文件在不降低全局红线的前提下优先。
 
 ## 1. 项目简介
 
-DroidDock：macOS（仅 Apple Silicon，最低 macOS 14）原生应用，用于管理 Android 设备上的图片与文件，覆盖 S1 浏览设备图片与文件、S2 Mac 与 Android 双向传输。定位为已停更 HandShaker 的现代替代品。
+HarmonyDroid：macOS（仅 Apple Silicon，最低 macOS 14）原生应用，用于管理 Android 设备上的图片与文件，覆盖 S1 浏览设备图片与文件、S2 Mac 与 Android 双向传输。定位为已停更 HandShaker 的现代替代品。
 
 - 当前实装范围：
   - USB MTP 有线连接（手机端零安装，默认零依赖接入）。
@@ -24,10 +24,10 @@ DroidDock：macOS（仅 Apple Silicon，最低 macOS 14）原生应用，用于�
 
 | 文件 | 用途 |
 |---|---|
-| `docs/DroidDock-Dev-Spec.md` | 开发与设计规格（唯一的需求与设计来源） |
+| `docs/HarmonyDroid-Dev-Spec.md` | 开发与设计规格（唯一的需求与设计来源） |
 | `docs/主窗口 · 相册视图.png` | 主窗口设计稿（本阶段实现；图中「有线/Wi-Fi」切换本阶段只保留有线） |
 | `docs/设备连接 · 无线配对.png` | 无线配对设计稿（本阶段不实现，仅作后续参考） |
-| `docs/DroidDock — Android 文件管理 UI 设计.html` | 原型设计稿 HTML（打包页面，需在浏览器中打开） |
+| `docs/HarmonyDroid — Android 文件管理 UI 设计.html` | 原型设计稿 HTML（打包页面，需在浏览器中打开） |
 | `AGENTS.md` | 项目信息与规则（本文件） |
 | `READMAP.md` | 开发进度与阶段记录 |
 | `docs/架构演进与关键排障笔记.md` | 纯 Swift MTP 路线、ZLP/十万级队列修复及无线/更新机制专题总结 |
@@ -40,8 +40,8 @@ DroidDock：macOS（仅 Apple Silicon，最低 macOS 14）原生应用，用于�
 - 持久化：系统 SQLite3 自行封装（不引入 GRDB）+ `UserDefaults`。
 - USB/MTP：Apple IOUSBHost + 自研 `USBMTP` Package，依据 USB-IF 公开 MTP 规范实现；禁止复制 libmtp 等 GPL/LGPL 代码。已放弃 OpenMTP Kalam。
 - 分层（依赖只能向下）：UI → 应用状态（`AppState`/`DeviceListModel`/`BrowserModel`/`TransferModel`）→ 服务（`TransferQueue`/`MediaIndex`/`ThumbnailPipeline`）→ 设备（`DeviceManager`/`DeviceSession`/`FileProvider`/`MTPProvider`/`CompanionProvider`/`ADBProvider`）。
-- 只有设备层可以 import `USBMTP`（且严格限定在 `DroidDock/Device/MTP/MTPProvider.swift`）；UI 层不得 import `USBMTP` 或 IOKit。
-- 目录结构：`DroidDock/{App,UI,Services,Device/{MTP,Companion,ADB},Persistence,Support,Tests}`，独立 Package 位于仓库根 `Packages/USBMTP`，Android 伴生子工程位于仓库根 `AndroidCompanion/`（使用官方 AndroidX/CameraX/Material3 与 Apache 2.0 `com.google.zxing:core`，零 GPL/LGPL 与零 GMS 依赖）。以规格第 3、8 节为准。
+- 只有设备层可以 import `USBMTP`（且严格限定在 `HarmonyDroid/Device/MTP/MTPProvider.swift`）；UI 层不得 import `USBMTP` 或 IOKit。
+- 目录结构：`HarmonyDroid/{App,UI,Services,Device/{MTP,Companion,ADB},Persistence,Support,Tests}`，独立 Package 位于仓库根 `Packages/USBMTP`，Android 伴生子工程位于仓库根 `AndroidCompanion/`（使用官方 AndroidX/CameraX/Material3 与 Apache 2.0 `com.google.zxing:core`，零 GPL/LGPL 与零 GMS 依赖）。以规格第 3、8 节为准。
 
 ## 4. 已核实事实与待验证事项（2026-11-16）
 
@@ -72,7 +72,7 @@ DroidDock：macOS（仅 Apple Silicon，最低 macOS 14）原生应用，用于�
 - 不得引入未在规格中列出的第三方依赖；必须引入时先更新规格并说明理由（理由格式：「加 X 是因为 Y，现有依赖都不行」）。
 - 非测试代码禁止强制解包；日志用 `os.Logger`，统一 subsystem。
 - 每台设备的 `FileProvider` 调用默认经 `DeviceSession` actor 串行执行（USB MTP 与 ADB 严格保持单通道串行）；支持并发缩略图的无线伴生设备（`supportsConcurrentThumbnails == true`）可在 `ThumbnailPipeline` 放行最多 6 路 LIFO 并发缩略图拉取；任何调用遇断线抛 `.disconnected`。
-- 下载先写 `<name>.droiddock-part`，校验大小后原子重命名；失败或取消必须清理 part 文件。
+- 下载先写 `<name>.harmonydroid-part`，校验大小后原子重命名；失败或取消必须清理 part 文件。
 - 上传前预检文件名，禁止静默失败。
 - 拖出到 Finder 用 `NSFilePromiseProvider`，下载不得阻塞主线程。
 - 锁屏或 USB 非「文件传输」模式必须映射为 `.locked`，不得表现为「空设备」。
@@ -82,9 +82,9 @@ DroidDock：macOS（仅 Apple Silicon，最低 macOS 14）原生应用，用于�
 ### 验证入口
 
 - `cd Packages/USBMTP && swift test`：底层 `USBMTP` 协议与会话单元测试。
-- `xcodebuild -project DroidDock.xcodeproj -scheme DroidDock -destination 'platform=macOS,arch=arm64' build test`：Mac 主工程完整编译与单元测试。
+- `xcodebuild -project HarmonyDroid.xcodeproj -scheme HarmonyDroid -destination 'platform=macOS,arch=arm64' build test`：Mac 主工程完整编译与单元测试。
 - `cd AndroidCompanion && ANDROID_HOME=$HOME/Library/Android/sdk ./gradlew testDebugUnitTest assembleRelease`：Android 伴生端单测与 R8 签名 Release APK 构建。
-- `bash scripts/package-app.sh`：构建 Release `DroidDock.app`、自动嵌入 `DroidDock-Companion.apk`、签名校验并生成 `.dmg` 与 `.sha256`。
+- `bash scripts/package-app.sh`：构建 Release `HarmonyDroid.app`、自动嵌入 `HarmonyDroid-Companion.apk`、签名校验并生成 `.dmg` 与 `.sha256`。
 
 ## 7. 里程碑
 
@@ -93,7 +93,7 @@ M0 内核验证 → M1 设备层与文件视图 → M2 传输 → M3 相册与�
 ## 8. 文档维护规则（强制）
 
 - **每个阶段或子任务完成后，必须及时更新 `READMAP.md`**（做了什么、改了哪些路径、验证结果、遗留问题、下一步）。
-- 项目事实、规则、已核实/待验证结论发生变化时，同步更新本文件；规格变化先改 `docs/DroidDock-Dev-Spec.md`，再按新规格实现。
+- 项目事实、规则、已核实/待验证结论发生变化时，同步更新本文件；规格变化先改 `docs/HarmonyDroid-Dev-Spec.md`，再按新规格实现。
 - 不得把未验证的推断写成事实；验证结果标注日期与方式（源码 / 实机 / 官方文档）。
 - 更新文档不等于提交：**禁止执行 `git commit`、`git push` 等提交与推送操作**，由用户手动完成。
 

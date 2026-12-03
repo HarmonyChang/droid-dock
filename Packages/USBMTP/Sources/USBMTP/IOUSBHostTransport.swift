@@ -109,7 +109,7 @@ public enum USBEnumerator {
 /// 监听 IOKit `IOUSBHostInterface` 匹配与移除事件，用于触发热插拔重枚举。
 public final class USBHotplugMonitor: @unchecked Sendable {
     private final class State: @unchecked Sendable {
-        let queue = DispatchQueue(label: "droiddock.usbmtp.hotplug")
+        let queue = DispatchQueue(label: "harmonydroid.usbmtp.hotplug")
         var port: IONotificationPortRef?
         var matchedIter: io_iterator_t = 0
         var terminatedIter: io_iterator_t = 0
@@ -192,7 +192,7 @@ public final class USBHotplugMonitor: @unchecked Sendable {
 
 /// 基于 IOUSBHostInterface 的 Bulk 传输。所有 IO 在专用串行队列执行；同步 API 包成 async。
 public final class IOUSBHostTransport: MTPTransport, @unchecked Sendable {
-    private let queue = DispatchQueue(label: "droiddock.usbmtp.io")
+    private let queue = DispatchQueue(label: "harmonydroid.usbmtp.io")
     private let device: IOUSBHostDevice?
     private let interface: IOUSBHostInterface
     private let bulkIn: IOUSBHostPipe
