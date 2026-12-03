@@ -93,8 +93,11 @@ final class CompanionDeviceBackend: DeviceBackend, @unchecked Sendable {
     private var needsReprobe = false
     private var monitorTask: Task<Void, Never>?
     private var lastBackgroundHint: String?
+    private var lastLocalNetworkBlocked = false
+    private var browserDeniedLocalNetwork = false
     private var onDiscoveredUpdate: (@MainActor ([DiscoveredCompanionEndpoint]) -> Void)?
     private var onBackgroundRestrictionHint: (@MainActor (String?) -> Void)?
+    private var onLocalNetworkBlocked: (@MainActor (Bool) -> Void)?
     private var onCompanionInfoUpdated: (@MainActor () -> Void)?
 
     init(trustStore: CompanionTrustStore = CompanionTrustStore()) {
@@ -102,6 +105,11 @@ final class CompanionDeviceBackend: DeviceBackend, @unchecked Sendable {
         browser.onUpdate = { [weak self] list in
             Task { [weak self] in
                 await self?.handleBonjourUpdate(list)
+            }
+        }
+        browser.onSearchDenied = { [weak self] denied in
+            Task { [weak self] in
+                await self?.handleBonjourSearchDenied(denied)
             }
         }
     }
@@ -132,6 +140,16 @@ final class CompanionDeviceBackend: DeviceBackend, @unchecked Sendable {
         }
         Task { @MainActor in
             handler(currentHint)
+        }
+    }
+
+    func configureOnLocalNetworkBlocked(_ handler: @escaping @MainActor (Bool) -> Void) {
+        let current = lock.withLock { () -> Bool in
+            onLocalNetworkBlocked = handler
+            return lastLocalNetworkBlocked
+        }
+        Task { @MainActor in
+            handler(current)
         }
     }
 
@@ -466,6 +484,7 @@ final class CompanionDeviceBackend: DeviceBackend, @unchecked Sendable {
         var probedDeviceIDs: Set<String> = []
         var unmountedTrustedBonjourIDs: Set<String> = []
         var suspectedHintCandidate: String?
+        var sawLocalNetworkProhibited = lock.withLock { browserDeniedLocalNetwork }
 
         for ep in endpoints {
             guard let trusted = trustStore.device(forDeviceID: ep.deviceID) else { continue }
@@ -485,7 +504,11 @@ final class CompanionDeviceBackend: DeviceBackend, @unchecked Sendable {
                 } catch {
                     if existing == nil {
                         unmountedTrustedBonjourIDs.insert(ep.deviceID)
-                        let isTimeout = error.localizedDescription.contains("超时")
+                        let isLocalDenied = Self.isLocalNetworkProhibited(error)
+                        if isLocalDenied {
+                            sawLocalNetworkProhibited = true
+                        }
+                        let isTimeout = !isLocalDenied && error.localizedDescription.contains("超时")
                         let timeoutCount = lock.withLock { () -> Int in
                             if isTimeout {
                                 let next = (bonjourTimeoutCounts[ep.deviceID] ?? 0) + 1
@@ -497,7 +520,7 @@ final class CompanionDeviceBackend: DeviceBackend, @unchecked Sendable {
                             }
                         }
                         Log.device.warning("Companion Bonjour probe failed device=\(String(ep.deviceID.prefix(8)), privacy: .public) endpoint=\(ep.host, privacy: .public):\(ep.port) timeoutCount=\(timeoutCount) error=\(error.localizedDescription, privacy: .public)")
-                        if timeoutCount >= 2 && suspectedHintCandidate == nil {
+                        if !isLocalDenied && timeoutCount >= 2 && suspectedHintCandidate == nil {
                             suspectedHintCandidate = "检测到「\(ep.name)」无线服务仍在广播但连接超时，可能被手机后台省电拦截；请点亮手机并在系统耗电管理中开启「允许完全后台行为」。"
                         }
                     }
@@ -526,6 +549,9 @@ final class CompanionDeviceBackend: DeviceBackend, @unchecked Sendable {
                     try? await attachFromInfo(info, host: host, port: trusted.lastPort, token: trusted.authToken)
                 }
             } catch {
+                if Self.isLocalNetworkProhibited(error) {
+                    sawLocalNetworkProhibited = true
+                }
                 Log.device.debug("Companion direct lastHost probe failed device=\(String(trusted.deviceID.prefix(8)), privacy: .public) endpoint=\(host, privacy: .public):\(trusted.lastPort) error=\(error.localizedDescription, privacy: .public)")
             }
         }
@@ -601,13 +627,19 @@ final class CompanionDeviceBackend: DeviceBackend, @unchecked Sendable {
             }
         }
 
-        // 4. 更新无设备页的后台限制提示
+        // 4. 更新无设备页的本地网络权限 / 手机后台限制提示
         let activeIsEmpty = lock.withLock { () -> Bool in
             bonjourTimeoutCounts = bonjourTimeoutCounts.filter { unmountedTrustedBonjourIDs.contains($0.key) }
             return activeDevices.isEmpty
         }
-        let nextHint: String? = (activeIsEmpty && !unmountedTrustedBonjourIDs.isEmpty) ? suspectedHintCandidate : nil
-        publishBackgroundRestrictionHint(nextHint)
+        if activeIsEmpty && sawLocalNetworkProhibited {
+            publishLocalNetworkBlocked(true)
+            publishBackgroundRestrictionHint(CompanionClient.localNetworkProhibitedMessage)
+        } else {
+            publishLocalNetworkBlocked(false)
+            let nextHint: String? = (activeIsEmpty && !unmountedTrustedBonjourIDs.isEmpty) ? suspectedHintCandidate : nil
+            publishBackgroundRestrictionHint(nextHint)
+        }
     }
 
     private func probeAndAttach(
@@ -654,6 +686,7 @@ final class CompanionDeviceBackend: DeviceBackend, @unchecked Sendable {
                 || old?.supportsCompanionUpdate != active.supportsCompanionUpdate
             return (old, changed)
         }
+        publishLocalNetworkBlocked(false)
         publishBackgroundRestrictionHint(nil)
         if prev?.info != deviceInfo || prev?.authToken != active.authToken {
             Log.device.info("Companion attached device=\(String(info.deviceId.prefix(8)), privacy: .public) name=\(info.name, privacy: .public) endpoint=\(host, privacy: .public):\(port) appVersion=\(info.appVersionName ?? "-", privacy: .public)(\(info.appVersionCode ?? 0))")
@@ -698,6 +731,44 @@ final class CompanionDeviceBackend: DeviceBackend, @unchecked Sendable {
         }
     }
 
+    private func publishLocalNetworkBlocked(_ blocked: Bool) {
+        let (changed, handler) = lock.withLock { () -> (Bool, (@MainActor (Bool) -> Void)?) in
+            guard lastLocalNetworkBlocked != blocked else { return (false, nil) }
+            lastLocalNetworkBlocked = blocked
+            return (true, onLocalNetworkBlocked)
+        }
+        if changed, let handler {
+            Task { @MainActor in
+                handler(blocked)
+            }
+        }
+    }
+
+    private func handleBonjourSearchDenied(_ denied: Bool) async {
+        lock.withLock {
+            browserDeniedLocalNetwork = denied
+        }
+        if denied {
+            let empty = lock.withLock { activeDevices.isEmpty }
+            if empty {
+                publishLocalNetworkBlocked(true)
+                publishBackgroundRestrictionHint(CompanionClient.localNetworkProhibitedMessage)
+            }
+        }
+    }
+
+    private static func isLocalNetworkProhibited(_ error: Error) -> Bool {
+        if CompanionClient.isLocalNetworkProhibitedError(error) {
+            return true
+        }
+        if let deviceError = error as? DeviceError,
+           case .underlying(let msg) = deviceError,
+           msg == CompanionClient.localNetworkProhibitedMessage {
+            return true
+        }
+        return false
+    }
+
     private func emit(_ event: DeviceEvent) {
         let targets = lock.withLock { Array(continuations.values) }
         for cont in targets {
@@ -708,6 +779,7 @@ final class CompanionDeviceBackend: DeviceBackend, @unchecked Sendable {
 
 private final class CompanionBonjourBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelegate, @unchecked Sendable {
     var onUpdate: (@Sendable ([DiscoveredCompanionEndpoint]) -> Void)?
+    var onSearchDenied: (@Sendable (Bool) -> Void)?
 
     private var browser: NetServiceBrowser?
     private var services: [NetService] = []
@@ -751,12 +823,22 @@ private final class CompanionBonjourBrowser: NSObject, NetServiceBrowserDelegate
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
         Log.device.debug("Companion Bonjour didFind service=\(service.name, privacy: .public) moreComing=\(moreComing)")
+        onSearchDenied?(false)
         service.delegate = self
         if !services.contains(where: { $0.name == service.name && $0.type == service.type }) {
             services.append(service)
         }
         service.startMonitoring()
         service.resolve(withTimeout: 5.0)
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
+        Log.device.warning("Companion Bonjour didNotSearch errors=\(String(describing: errorDict), privacy: .public)")
+        let errorCode = errorDict[NetService.errorCode]?.intValue ?? 0
+        // -65570: kDNSServiceErr_PolicyDenied (Local Network permission denied)
+        if errorCode == -65570 || errorCode == -72008 {
+            onSearchDenied?(true)
+        }
     }
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {

@@ -811,6 +811,44 @@ final class CompanionTests: XCTestCase {
         )
     }
 
+    func testLocalNetworkProhibitedErrorDetectionAndMapping() {
+        let topLevelDenied = NSError(
+            domain: NSURLErrorDomain,
+            code: URLError.notConnectedToInternet.rawValue,
+            userInfo: [
+                "_kCFStreamErrorDomainKey": 1,
+                "_kCFStreamErrorCodeKey": 50,
+            ]
+        )
+        XCTAssertTrue(CompanionClient.isLocalNetworkProhibitedError(topLevelDenied))
+        let mappedTop = CompanionClient.mapNetworkError(topLevelDenied) as? DeviceError
+        XCTAssertEqual(mappedTop, .underlying(CompanionClient.localNetworkProhibitedMessage))
+
+        let nestedPosix = NSError(domain: NSPOSIXErrorDomain, code: 50)
+        let nestedCF = NSError(
+            domain: kCFErrorDomainCFNetwork as String,
+            code: URLError.notConnectedToInternet.rawValue,
+            userInfo: [NSUnderlyingErrorKey: nestedPosix]
+        )
+        let nestedURL = NSError(
+            domain: NSURLErrorDomain,
+            code: URLError.notConnectedToInternet.rawValue,
+            userInfo: [NSUnderlyingErrorKey: nestedCF]
+        )
+        XCTAssertTrue(CompanionClient.isLocalNetworkProhibitedError(nestedURL))
+        let mappedNested = CompanionClient.mapNetworkError(nestedURL) as? DeviceError
+        XCTAssertEqual(mappedNested, .underlying(CompanionClient.localNetworkProhibitedMessage))
+
+        // 普通无网络（无 POSIX ENETDOWN 50）与超时不应误判为本地网络权限被拒
+        let plainOffline = URLError(.notConnectedToInternet)
+        XCTAssertFalse(CompanionClient.isLocalNetworkProhibitedError(plainOffline))
+        XCTAssertEqual(CompanionClient.mapNetworkError(plainOffline) as? DeviceError, .disconnected)
+
+        let timeout = URLError(.timedOut)
+        XCTAssertFalse(CompanionClient.isLocalNetworkProhibitedError(timeout))
+        XCTAssertEqual(CompanionClient.mapNetworkError(timeout) as? DeviceError, .underlying("无线连接响应超时，请稍后重试"))
+    }
+
     @MainActor
     private func waitUntil(timeoutSeconds: TimeInterval = 2.0, _ condition: @MainActor () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeoutSeconds)

@@ -486,7 +486,7 @@ private fun TopBrandHeader(
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             Text(
-                text = "HarmonyDroid 无线伴侣",
+                text = "HarmonyDroid",
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
                 color = PrimaryInk,
@@ -1512,7 +1512,7 @@ private fun CompanionUpdateDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "HarmonyDroid 无线伴侣 · 软件更新",
+                text = "HarmonyDroid · 软件更新",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = PrimaryInk,

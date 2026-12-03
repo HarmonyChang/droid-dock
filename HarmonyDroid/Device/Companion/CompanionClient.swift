@@ -2,12 +2,15 @@ import Foundation
 
 /// 基于系统 `URLSession` 的并发 HTTP/1.1 伴生客户端，支持多路并发缩略图、Range 局部读取与零内存膨胀流式上传/下载。
 final class CompanionClient: Sendable {
+    static let localNetworkProhibitedMessage = "macOS 系统拦截了本地网络访问权限，请在「系统设置 → 隐私与安全性 → 本地网络」中开启 HarmonyDroid（若已开启请先关闭再重新开启一次）并重试。"
+
     private static let sharedSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpMaximumConnectionsPerHost = 8
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 3600
         config.waitsForConnectivity = false
+        config.connectionProxyDictionary = [:]
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: config)
     }()
@@ -387,12 +390,41 @@ final class CompanionClient: Sendable {
         return error
     }
 
+    /// 识别 macOS「本地网络访问受限」触发的 CFNetwork 错误（`-1009` + POSIX `ENETDOWN` 50）。
+    static func isLocalNetworkProhibitedError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        guard nsError.domain == NSURLErrorDomain, nsError.code == URLError.notConnectedToInternet.rawValue else {
+            return false
+        }
+        return containsPOSIXENetDown(in: nsError)
+    }
+
+    private static func containsPOSIXENetDown(in error: NSError, depth: Int = 0) -> Bool {
+        if depth > 6 { return false }
+        let userInfo = error.userInfo
+        if let domain = userInfo["_kCFStreamErrorDomainKey"] as? Int,
+           let code = userInfo["_kCFStreamErrorCodeKey"] as? Int,
+           domain == 1, code == 50 {
+            return true
+        }
+        if error.domain == NSPOSIXErrorDomain && error.code == 50 {
+            return true
+        }
+        if let underlying = userInfo[NSUnderlyingErrorKey] as? NSError {
+            return containsPOSIXENetDown(in: underlying, depth: depth + 1)
+        }
+        return false
+    }
+
     static func mapNetworkError(_ error: Error) -> Error {
         if error is CancellationError {
             return CancellationError()
         }
         if let deviceError = error as? DeviceError {
             return deviceError
+        }
+        if isLocalNetworkProhibitedError(error) {
+            return DeviceError.underlying(localNetworkProhibitedMessage)
         }
         if let urlError = error as? URLError {
             switch urlError.code {
@@ -438,6 +470,7 @@ private final class StreamingDownloadCoordinator: NSObject, URLSessionDataDelega
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 3600
         config.waitsForConnectivity = false
+        config.connectionProxyDictionary = [:]
 
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in

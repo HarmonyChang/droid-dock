@@ -23,6 +23,7 @@ final class AppState {
     private(set) var discoveredCompanionEndpoints: [DiscoveredCompanionEndpoint] = []
     private(set) var trustedCompanionDevices: [TrustedCompanionDevice] = []
     private(set) var companionBackgroundHint: String?
+    private(set) var isLocalNetworkBlocked = false
     private(set) var companionUpdateNotice: CompanionAppUpdateNotice?
     private(set) var companionPushState: CompanionPushUpdateState = .idle
     private(set) var currentDeviceStatus: DeviceStatusInfo?
@@ -104,6 +105,9 @@ final class AppState {
         }
         resolvedCompanionBackend.configureOnBackgroundRestrictionHint { [weak self] hint in
             self?.companionBackgroundHint = hint
+        }
+        resolvedCompanionBackend.configureOnLocalNetworkBlocked { [weak self] blocked in
+            self?.isLocalNetworkBlocked = blocked
         }
         resolvedCompanionBackend.configureOnCompanionInfoUpdated { [weak self] in
             self?.refreshCompanionUpdateNotice()
@@ -231,8 +235,15 @@ final class AppState {
     }
 
     func refreshDevices() async {
+        await companionBackend.handleApplicationBecameActive()
         await deviceManager.refresh()
         await syncWithCurrentDeviceIfNeeded(forceReload: true)
+    }
+
+    func openMacOSLocalNetworkSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     func refreshTrustedCompanionDevices() {

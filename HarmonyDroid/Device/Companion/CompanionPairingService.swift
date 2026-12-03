@@ -616,7 +616,7 @@ private final class PairingConnectionHandler: @unchecked Sendable {
         <head>
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width,initial-scale=1">
-          <title>HarmonyDroid 无线伴侣 · 下载</title>
+          <title>HarmonyDroid · 下载</title>
           <style>
             body{margin:0;padding:24px;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:#f4f6f9;color:#1a222c}
             .card{max-width:440px;margin:20px auto;background:#fff;border-radius:16px;padding:24px;box-shadow:0 6px 24px rgba(26,34,44,.08)}
@@ -628,7 +628,7 @@ private final class PairingConnectionHandler: @unchecked Sendable {
         </head>
         <body>
           <div class="card">
-            <h1>HarmonyDroid 无线伴侣</h1>
+            <h1>HarmonyDroid</h1>
             <p>安装包大小 \(sizeLabel) · 安装后无需开发者选项，同一 Wi-Fi 下高速浏览全量相册与双向传文件。</p>
             <a class="btn" href="\(actionHref)">下载 Android 伴侣 APK</a>
             <div class="tip">若在微信内置浏览器中无法直接下载，请点击右上角 <b>···</b> 选择「在浏览器中打开」即可下载安装。</div>

@@ -537,14 +537,33 @@ struct BrowserContentView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
             if let hint = appState.companionBackgroundHint {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "wifi.exclamationmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(palette.warningColor)
-                    Text(hint)
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.primaryText)
-                        .multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: appState.isLocalNetworkBlocked ? "lock.shield" : "wifi.exclamationmark")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(palette.warningColor)
+                        Text(hint)
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.primaryText)
+                            .multilineTextAlignment(.leading)
+                    }
+                    if appState.isLocalNetworkBlocked {
+                        HStack(spacing: 8) {
+                            Button("打开本地网络设置") {
+                                appState.openMacOSLocalNetworkSettings()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .tint(palette.accent)
+
+                            Button("已开启，重试") {
+                                Task { await appState.refreshDevices() }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(.leading, 22)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
@@ -590,7 +609,7 @@ struct BrowserContentView: View {
                 .foregroundStyle(palette.primaryText)
             Text(
                 isWiFi
-                    ? "请在手机端「HarmonyDroid 无线伴侣」中点击授予「所有文件访问权限」（或相册权限），授权完成后应用将自动加载全部照片与文件。"
+                    ? "请在手机端「HarmonyDroid」中点击授予「所有文件访问权限」（或相册权限），授权完成后应用将自动加载全部照片与文件。"
                     : "解锁手机并在通知栏 USB 用途中选择「文件传输」后，应用将自动加载；若手机已授权仍未显示，可尝试重新插拔 USB 用途切换。"
             )
                 .font(.system(size: 13))

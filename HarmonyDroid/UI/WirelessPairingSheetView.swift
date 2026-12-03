@@ -188,6 +188,39 @@ struct WirelessPairingSheetView: View {
 
     private var companionView: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if appState.isLocalNetworkBlocked {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "lock.shield")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.warningColor)
+                        Text(CompanionClient.localNetworkProhibitedMessage)
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 8) {
+                        Button("打开本地网络设置") {
+                            appState.openMacOSLocalNetworkSettings()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .tint(palette.accent)
+
+                        Button("已开启，重试") {
+                            Task { await appState.refreshDevices() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(.leading, 21)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.warningColor.opacity(0.12)))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(palette.warningColor.opacity(0.32), lineWidth: 1))
+            }
+
             // 首次安装手机端 APK 卡片（可折叠）
             VStack(alignment: .leading, spacing: 8) {
                 Button {
@@ -340,7 +373,7 @@ struct WirelessPairingSheetView: View {
                         Text("一次扫码 · 以后免扫码秒连")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(palette.primaryText)
-                        guideRow(step: "1", text: "手机打开「HarmonyDroid 无线伴侣」并授予文件访问权限。")
+                        guideRow(step: "1", text: "手机打开「HarmonyDroid」并授予文件访问权限。")
                         guideRow(step: "2", text: "点击「扫码连接 Mac」扫描上方二维码即可上线。")
                         guideRow(step: "3", text: "后续只需在手机下拉控制中心点亮「HarmonyDroid」磁贴即自动连接。")
                     }

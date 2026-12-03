@@ -831,7 +831,7 @@ object CompanionUpdateManager {
             )
             val notification = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_qs_tile)
-                .setContentTitle("收到新版 HarmonyDroid 无线伴侣")
+                .setContentTitle("收到新版 HarmonyDroid")
                 .setContentText("v$versionName (Build $versionCode) 已传输并校验完成，点击立即安装")
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

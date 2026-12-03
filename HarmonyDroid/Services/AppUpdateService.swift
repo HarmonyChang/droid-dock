@@ -96,6 +96,16 @@ struct ChangelogEntry: Identifiable, Sendable, Equatable {
 
     static let bundledHistory: [ChangelogEntry] = [
         ChangelogEntry(
+            version: "0.5.1",
+            title: "缩短 Android 应用名并完善 macOS 本地网络权限与提示",
+            releaseDate: "2026-12-03",
+            notes: [
+                "将 Android 伴生端桌面图标名称、应用内标题、更新通知与 Mac 引导文案统一缩短为 HarmonyDroid，解决手机桌面名称过长被截断的问题。",
+                "补充 macOS Info.plist 官方 NSLocalNetworkUsageDescription 与 NSBonjourServices 声明，在局域网伴生请求中显式绕过系统代理，并新增本地网络权限被拦截的精准识别与一键跳转系统设置按钮。",
+            ],
+            releaseURL: URL(string: "https://github.com/HarmonyChang/harmony-droid/releases/tag/v0.5.1")
+        ),
+        ChangelogEntry(
             version: "0.5.0",
             title: "品牌与架构全面更名为 HarmonyDroid（harmony-droid）",
             releaseDate: "2026-12-03",
@@ -258,10 +268,10 @@ final class AppUpdateService {
     ) {
         self.currentVersionString = (currentVersionString?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
             $0.isEmpty ? nil : $0
-        } ?? "0.5.0"
+        } ?? "0.5.1"
         self.currentBuildString = (currentBuildString?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
             $0.isEmpty ? nil : $0
-        } ?? "14"
+        } ?? "15"
         self.userDefaults = userDefaults
         self.dataFetcher = dataFetcher ?? { request in
             try await URLSession.shared.data(for: request)

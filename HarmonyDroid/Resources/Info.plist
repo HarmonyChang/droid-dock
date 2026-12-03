@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>HarmonyDroid 需要访问本地网络以发现并连接同一 Wi-Fi 下的 Android 手机，实现相册浏览、高速传文件及伴生端更新。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_harmonydroid._tcp</string>
+		<string>_adb-tls-pairing._tcp</string>
+		<string>_adb-tls-connect._tcp</string>
+	</array>
+</dict>
+</plist>

@@ -2,6 +2,12 @@
 
 本文件记录 HarmonyDroid（原 DroidDock）的正式发布版本与主要功能变更，与应用内「版本记录与自动升级」页面保持同步。
 
+## [0.5.1] - 2026-12-03
+
+### 修复与体验优化
+- **缩短 Android 手机端应用名称为 `HarmonyDroid`**：更新 [strings.xml](AndroidCompanion/app/src/main/res/values/strings.xml)、[MainActivity](AndroidCompanion/app/src/main/java/com/harmonydroid/companion/ui/MainActivity.kt)、[CompanionUpdateManager](AndroidCompanion/app/src/main/java/com/harmonydroid/companion/update/CompanionUpdateManager.kt) 与 Mac 引导文案，解决桌面图标名过长截断问题（Android 构建号同步升至 `versionCode 14`）。
+- **完善 macOS 本地网络权限声明与拦截提示**：新增 [Info.plist](HarmonyDroid/Resources/Info.plist) 官方 `NSLocalNetworkUsageDescription` 与 `NSBonjourServices` 声明；在 [CompanionClient](HarmonyDroid/Device/Companion/CompanionClient.swift) 中显式绕过系统代理并精准识别 `Local network prohibited`（`-1009 [1:50]`）；在主界面与无线配对弹窗提供「打开本地网络设置」与「已开启，重试」快捷恢复入口。
+
 ## [0.5.0] - 2026-12-03
 
 ### 品牌与架构重构
